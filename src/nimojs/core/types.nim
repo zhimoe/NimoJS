@@ -3,7 +3,7 @@
 ## The custom `=destroy` hook must be declared in the same module as `JsValueObj`,
 ## so the value/runtime/module object definitions and their lifecycle live here.
 
-import std/[tables, sets, locks]
+import std/[tables, locks]
 import ../qjs/quickjs
 import ../engine/errors
 
@@ -28,9 +28,24 @@ type
     errMessage*: string
     jsStack*: string
 
+  LiveNode = object
+    ## Manually allocated list node for a live JsValue. `=destroy` only touches
+    ## this node and its neighbours: the runtime's memory may already be gone
+    ## when yrc frees a dead batch containing both the runtime and its values.
+    prev, next: ptr LiveNode
+    sentinel: ptr LiveSentinel
+    owner: ptr JsValueObj
+    qjsRt: JSRuntime
+
+  LiveSentinel = object
+    ## Per-runtime head of the live-value list. Manually allocated so value
+    ## destructors never dereference a possibly-collected RuntimeObj.
+    head: LiveNode
+    lock: Lock
+
   JsValueObj* = object
     rt*: Runtime
-    rtp: pointer             ## same runtime as `rt`, as a plain pointer for =destroy (see below)
+    node: ptr LiveNode       ## nil once `close()` detached this value
     raw*: RawJSValue
 
   JsValue* = ref JsValueObj
@@ -83,15 +98,17 @@ type
     nextCbId*: int64
     callbacks*: Table[int64, NativeFunc]
     loadedMod*: Module
-    modNamespace*: JsValue
+    modNamespace*: RawJSValue  ## module namespace; raw to avoid a Runtime<->JsValue cycle
     moduleMap*: Table[string, Module]
-    syntheticModules*: Table[string, JsValue]
+    syntheticModules*: Table[string, RawJSValue]
     rejectionTracker*: proc(p: JsValue, op: PromiseRejectionOp) {.closure.}
     statsObj*: Stats
     closed*: bool
     tainted*: bool           ## set after timeout/interrupt/OOM; a tainted runtime must not be reused
-    liveLock: Lock
-    live: HashSet[pointer]   ## addresses of live JsValueObj owned by this runtime
+    pluginContext*: pointer  ## host context for non-capturing native callbacks
+    nodeContext*: pointer    ## NodeContext for non-capturing node callbacks
+    hostRefs*: seq[RootRef]  ## keeps host context objects alive with the runtime
+    liveSentinel: ptr LiveSentinel ## head of the live JsValue list
     reasonLock: Lock         ## guards interruptReason across foreign interrupt() calls
 
   Runtime* = ref RuntimeObj
@@ -100,23 +117,34 @@ type
 # RAII destructors
 # ---------------------------------------------------------------------------
 
+proc unlinkLiveNode(node: ptr LiveNode) =
+  node.prev.next = node.next
+  node.next.prev = node.prev
+
 proc `=destroy`*(v: var JsValueObj) =
-  # NOTE: under --mm:yrc the collector may already have cleared ref fields (`v.rt`) when this
-  # hook runs, so the runtime is reached through the plain pointer `rtp`.
-  let rtp = v.rtp
-  if rtp != nil:
-    let rt = cast[ptr RuntimeObj](rtp)  # plain pointer: no refcount traffic inside =destroy
-    acquire(rt.liveLock)
-    # `close()` detaches every live value (sets v.rtp = nil) under this same lock.
-    if v.rtp != nil and not rt.closed and rt.qjsRt != nil:
-      nqjs_free_value_rt(rt.qjsRt, v.raw)
-      rt.live.excl(cast[pointer](addr v))
-      v.rtp = nil
-    release(rt.liveLock)
+  # NOTE: never dereference `v.rt` here: yrc may free a dead runtime and its
+  # values in one batch, in any order. The list node is manually managed and
+  # keeps its own JSRuntime pointer, so it stays valid.
+  let node = v.node
+  if node != nil:
+    let sent = node.sentinel
+    acquire(sent.lock)
+    unlinkLiveNode(node)
+    release(sent.lock)
+    v.node = nil
+    nqjs_free_value_rt(node.qjsRt, v.raw)
+    dealloc(node)
+  # Releasing the ref from a custom destructor trips ORC's unregisterCycle for
+  # cyclic Runtime values in Nim 2.4.2; leave the ref to the runtime instead.
+  when not defined(gcOrc):
+    v.rt = nil
 
 proc initRuntimeState*(rt: Runtime) =
-  initLock(rt.liveLock)
-  rt.live = initHashSet[pointer]()
+  let sent = cast[ptr LiveSentinel](alloc0(sizeof(LiveSentinel)))
+  initLock(sent.lock)
+  sent.head.next = addr sent.head
+  sent.head.prev = addr sent.head
+  rt.liveSentinel = sent
   initLock(rt.reasonLock)
 
 proc setInterruptReason*(rt: Runtime, reason: string) =
@@ -129,39 +157,57 @@ proc getInterruptReason*(rt: Runtime): string =
   result = rt.interruptReason
   release(rt.reasonLock)
 
-proc trackLive*(rt: Runtime, v: pointer) =
-  acquire(rt.liveLock)
-  rt.live.incl(v)
-  release(rt.liveLock)
+proc track(rt: Runtime, v: JsValue): JsValue =
+  let sent = rt.liveSentinel
+  if sent != nil:
+    let node = cast[ptr LiveNode](alloc0(sizeof(LiveNode)))
+    node.sentinel = sent
+    node.owner = cast[ptr JsValueObj](v)
+    node.qjsRt = rt.qjsRt
+    v.node = node
+    acquire(sent.lock)
+    let head = addr sent.head
+    node.next = head
+    node.prev = head.prev
+    head.prev.next = node
+    head.prev = node
+    release(sent.lock)
+  v
 
 proc detachLiveValues*(rt: Runtime) =
   ## Frees every JsValue still referenced from Nim before the QuickJS context dies.
   ## Must only be called from `close()`, with the runtime not in use by another thread.
   ##
-  ## Detach outside `liveLock`: clearing `v.rt` can trigger a yrc cycle collection,
-  ## and a collected JsValue's destructor acquires the same lock. Keep strong refs
-  ## so those values stay alive while their JSValue is released.
-  var values = newSeqOfCap[JsValue](max(1, rt.live.len))
-  acquire(rt.liveLock)
-  for p in rt.live:
-    values.add(cast[JsValue](p))
-  rt.live.clear()
+  ## The locked section only writes plain pointers and calls into QuickJS: no
+  ## Nim allocation or ref assignment, which could synchronously collect and
+  ## re-enter this lock from a JsValue destructor under refc/yrc. Detached
+  ## values keep their runtime ref but become inert via `rt.closed`.
+  let sent = rt.liveSentinel
+  if sent == nil: return
   rt.closed = true
-  release(rt.liveLock)
-  for v in values:
-    nqjs_free_value_rt(rt.qjsRt, v.raw)
-    v.raw = nqjs_undefined()
-    v.rtp = nil
-    v.rt = nil
-
-proc track(rt: Runtime, v: JsValue): JsValue =
-  rt.trackLive(cast[pointer](v))
-  v
+  let head = addr sent.head
+  acquire(sent.lock)
+  var node = head.next
+  while node != head:
+    let nextNode = node.next
+    let owner = cast[ptr JsValueObj](node.owner)
+    owner.node = nil
+    if rt.qjsRt != nil:
+      nqjs_free_value_rt(rt.qjsRt, owner.raw)
+    owner.raw = nqjs_undefined()
+    dealloc(node)
+    node = nextNode
+  head.next = head
+  head.prev = head
+  release(sent.lock)
+  deinitLock(sent.lock)
+  dealloc(sent)
+  rt.liveSentinel = nil
 
 proc wrapOwned*(rt: Runtime, raw: RawJSValue): JsValue =
   ## Takes ownership of a JSValue (caller must NOT free `raw`).
-  rt.track(JsValue(rt: rt, rtp: cast[pointer](rt), raw: raw))
+  rt.track(JsValue(rt: rt, raw: raw))
 
 proc wrapDup*(rt: Runtime, raw: RawJSValue): JsValue =
   ## Duplicates `raw` and returns an owned JsValue.
-  rt.track(JsValue(rt: rt, rtp: cast[pointer](rt), raw: nqjs_dup_value(rt.qjsCtx, raw)))
+  rt.track(JsValue(rt: rt, raw: nqjs_dup_value(rt.qjsCtx, raw)))

@@ -68,10 +68,10 @@ proc synthModuleInit(ctx: JSContext, m: JSModuleDef): cint {.cdecl.} =
   if modName notin rt.syntheticModules:
     return -1
   let obj = rt.syntheticModules[modName]
-  discard nqjs_set_module_export(ctx, m, "default", nqjs_dup_value(ctx, obj.raw))
+  discard nqjs_set_module_export(ctx, m, "default", nqjs_dup_value(ctx, obj))
   # Also export every own enumerable property as a named export
   let keysFn = JS_Eval(ctx, "Object.keys", 11, "<keys>", JS_EVAL_TYPE_GLOBAL)
-  var arg0 = obj.raw
+  var arg0 = obj
   let keysArr = JS_Call(ctx, keysFn, nqjs_undefined(), 1, addr arg0)
   nqjs_free_value(ctx, keysFn)
   if nqjs_is_array(keysArr) != 0:
@@ -83,7 +83,7 @@ proc synthModuleInit(ctx: JSContext, m: JSModuleDef): cint {.cdecl.} =
       let kVal = nqjs_get_prop_uint32(ctx, keysArr, uint32(i))
       let kStr = toNimString(ctx, kVal)
       nqjs_free_value(ctx, kVal)
-      let pVal = nqjs_get_prop_str(ctx, obj.raw, kStr.cstring)
+      let pVal = nqjs_get_prop_str(ctx, obj, kStr.cstring)
       discard nqjs_set_module_export(ctx, m, kStr.cstring, pVal)
   nqjs_free_value(ctx, keysArr)
   0
@@ -107,7 +107,7 @@ proc qjsModuleLoader(ctx: JSContext, moduleName: cstring, opaque: pointer): JSMo
     discard nqjs_add_module_export(ctx, m, "default")
     let obj = rt.syntheticModules[spec]
     let keysFn = JS_Eval(ctx, "Object.keys", 11, "<keys>", JS_EVAL_TYPE_GLOBAL)
-    var arg0 = obj.raw
+    var arg0 = obj
     let keysArr = JS_Call(ctx, keysFn, nqjs_undefined(), 1, addr arg0)
     nqjs_free_value(ctx, keysFn)
     if nqjs_is_array(keysArr) != 0:
@@ -171,12 +171,18 @@ proc drainMicrotasks*(rt: Runtime) =
 
 proc close*(rt: Runtime) =
   if rt == nil or rt.closed: return
-  rt.modNamespace = nil
-  rt.syntheticModules.clear()
-  rt.callbacks.clear()
   # Free every JsValue still referenced from Nim (locals, closures, GC-pending refs) before the
   # context dies; QuickJS asserts on leaked objects. Detached values become inert `undefined`.
+  # Do this before clearing Nim tables: their closure environments may hold JsValues whose
+  # destructors would otherwise run while `live` is still being torn down.
   rt.detachLiveValues()
+  if rt.qjsRt != nil:
+    if nqjs_is_undefined(rt.modNamespace) == 0:
+      nqjs_free_value_rt(rt.qjsRt, rt.modNamespace)
+    for _, raw in rt.syntheticModules:
+      nqjs_free_value_rt(rt.qjsRt, raw)
+  rt.modNamespace = nqjs_undefined()
+  rt.syntheticModules.clear()
   if rt.qjsCtx != nil:
     JS_FreeContext(rt.qjsCtx)
     rt.qjsCtx = nil
@@ -187,6 +193,10 @@ proc close*(rt: Runtime) =
   if rt.interruptFlag != nil:
     nqjs_free_limits(rt.interruptFlag)
     rt.interruptFlag = nil
+  rt.callbacks.clear()
+  rt.pluginContext = nil
+  rt.nodeContext = nil
+  rt.hostRefs.setLen(0)
 
 proc newRuntime*(opts = Options()): Runtime =
   if not gDispatchInstalled.exchange(true, moRelaxed):
@@ -214,7 +224,8 @@ proc newRuntime*(opts = Options()): Runtime =
     qjsCtx: qctx,
     opts: opts,
     interruptFlag: flagPtr,
-    nextCbId: 1
+    nextCbId: 1,
+    modNamespace: nqjs_undefined()
   )
   result.initRuntimeState()
   JS_SetContextOpaque(qctx, cast[pointer](result))
@@ -272,7 +283,11 @@ proc globalObject*(rt: Runtime): JsValue =
   wrapOwned(rt, JS_GetGlobalObject(rt.qjsCtx))
 
 proc registerSyntheticModule*(rt: Runtime, specifier: string, exportsObj: JsValue) =
-  rt.syntheticModules[specifier] = exportsObj
+  if exportsObj == nil:
+    raise newException(NimoJsError, "nimojs: nil synthetic module")
+  if specifier in rt.syntheticModules and rt.qjsRt != nil:
+    nqjs_free_value_rt(rt.qjsRt, rt.syntheticModules[specifier])
+  rt.syntheticModules[specifier] = nqjs_dup_value(rt.qjsCtx, exportsObj.raw)
 
 proc setDumpFlags*(rt: Runtime, flags: uint64) =
   ## Enables QuickJS runtime dumps (e.g. `JS_DUMP_LEAKS`). Dump output is only
@@ -352,11 +367,13 @@ proc load*(rt: Runtime, m: Module) =
 
   let ns = nqjs_get_module_namespace(rt.qjsCtx, mdef)
   rt.checkException(ns)
-  rt.modNamespace = wrapOwned(rt, ns)
+  if rt.qjsRt != nil and nqjs_is_undefined(rt.modNamespace) == 0:
+    nqjs_free_value_rt(rt.qjsRt, rt.modNamespace)
+  rt.modNamespace = ns
 
 proc exportVal*(rt: Runtime, name: string): JsValue =
-  if rt.modNamespace == nil: return jsUndef(rt)
-  rt.modNamespace.getProp(name)
+  if nqjs_is_undefined(rt.modNamespace) != 0: return jsUndef(rt)
+  wrapOwned(rt, nqjs_get_prop_str(rt.qjsCtx, rt.modNamespace, name.cstring))
 
 proc callFunction*(rt: Runtime, fnVal: JsValue, thisVal: JsValue, args: varargs[JsValue]): JsValue =
   if fnVal == nil or not fnVal.isCallable():
@@ -378,8 +395,8 @@ proc callFunction*(rt: Runtime, fnVal: JsValue, thisVal: JsValue, args: varargs[
     rt.drainMicrotasks()
 
 proc resolveHook(rt: Runtime, h: Hook): tuple[found: bool, thisVal: JsValue, fnVal: JsValue] =
-  if rt.modNamespace == nil: return (false, nil, nil)
-  var cur = rt.modNamespace.getProp(h.exportName)
+  if nqjs_is_undefined(rt.modNamespace) != 0: return (false, nil, nil)
+  var cur = wrapOwned(rt, nqjs_get_prop_str(rt.qjsCtx, rt.modNamespace, h.exportName.cstring))
   if cur.isNullish(): return (false, nil, nil)
   var parent: JsValue = jsUndef(rt)
   for m in h.members:
