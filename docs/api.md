@@ -82,8 +82,14 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
   `..` and symlink escapes fail with `EACCES`. Writes fail with `EROFS` unless
   `allowWrite: true`; `allowHook` can veto individual operations. Host
   environment variables are not inherited — pass an explicit `env` table.
-- **Plugins** (`newPluginHost`): `PluginHostOptions` gates webapi, event loop and
-  node modules globally; per-plugin capability scoping is on the roadmap.
+- **Plugins** (`newPluginHost`): `PluginHostOptions` supplies host-wide defaults.
+  `loadExtensionWithManifest` gives each plugin its own runtime with explicit
+  webapi / node / event-loop capabilities, a hook allowlist, memory / stack /
+  time limits and a consecutive-failure circuit breaker. This isolation needs
+  `--mm:yrc` or `--mm:refc`. Under `--mm:orc`, `loadExtension` loads into the
+  shared host runtime instead (manifest loading is rejected; no per-plugin
+  capabilities or limits; one module per host), because closing per-plugin
+  runtimes currently trips ORC's cycle bookkeeping in Nim 2.4.2.
 
 ### Data Conversion & Pool
 | Proc | Description |

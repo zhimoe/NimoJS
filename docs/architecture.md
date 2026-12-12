@@ -117,7 +117,7 @@ flowchart TB
 
 ### P3 功能缺口
 - [x] CodeMode（见 §2）：已实现 `nimojs/codemode` 的 `runCodeMode`、`ExecResult`、`logs/metrics`、`tools` Proxy、同步/异步/Future 工具、顶层 `await`/`return`、总超时/工具超时/OOM、错误栈回映射；测试覆盖 `tests/test_codemode.nim`。
-- [ ] 插件清单与 per-plugin capability（当前仅全局 `enableWebApi/enableNode`）。
+- [x] 插件清单与 per-plugin capability：`PluginManifest` 声明 webapi/node/event-loop、hook 白名单、内存/栈/超时限额与熔断；yrc/refc 下每个插件独立 runtime，工具/命令/事件按 owner 路由，超时/OOM 只禁用违规插件。ORC 下因 Nim 2.4.2 关闭 per-plugin runtime 时在 `unregisterCycle` 崩溃，`loadExtension` 降级为共享 host runtime（不支持 manifest、隔离或限额，单 host 单模块）。
 - [ ] 异步工具桥（CodeMode 已提供 `asyncTool`/`futureTool`；PluginHost 的插件工具仍需手工 `newPromise` + `post`）。
 
 ## 5. 设计决策记录
@@ -132,4 +132,7 @@ flowchart TB
 - CodeMode 工具面：`tools` Proxy 只枚举已知名字；宿主按名路由并复核 JSON 参数大小、JSON 可序列化与结果大小。同步 handler 返回 `JsonNode`；async handler 通过 `ToolContext.resolve/reject` 从任意线程经 `EventLoop.post` 回投；Future adapter 处理已完成 Future，并为 pending Future 挂回调。
 - CodeMode 每次调用新建 runtime，默认使用 `codeModeOptions()`；`execTimeoutMs` 会收紧 `runtime.timeoutMs`，工具超时、总超时、无进展分别返回结构化错误。
 - 宿主错误名：冻结 `Error.prototype` 后 `name` 不可写，`JS_SetPropertyStr` 会静默失败；改用 `JS_DefinePropertyValueStr` 定义自有属性，`ToolError` / `RangeError` 等名称在 JS 侧可见。
-- yrc 关闭：`detachLiveValues` 在 `liveLock` 内只做指针快照并置 `closed`，释放锁后再清 `JsValue.rt`；否则 yrc 循环回收触发的析构会重入同一把锁而死锁。
+- JsValue 生命周期：每个 runtime 用一块手工分配的 sentinel + 双向链表记录存活值；析构器只操作链表节点和节点内的 `JSRuntime` 指针，不读取可能已被 yrc 同批回收的 `RuntimeObj`。`detachLiveValues` 在锁内不做 Nim 分配或 ref 赋值（refc 会同步回收，析构器可能重入同一把锁）。
+- Runtime 不再以 `JsValue` 持有模块命名空间和合成模块（改为 `RawJSValue` 并手动释放），避免 `Runtime ↔ JsValue` 环让 yrc 把二者放进同一批无序销毁。
+- ORC：`JsValueObj.=destroy` 不在析构器里释放 `rt`（Nim 2.4.2 ORC 会在 `unregisterCycle` 崩溃）；插件层相应降级为共享 runtime。
+- 选项对象：内联 `NodeOptions(env: toTable())` 经多层值对象传递时可能被 blit 进临时对象，临时对象销毁后留下别名；`installNode` 逐字段复制并深拷贝字符串与 env，避免 NodeContext 指向已释放的缓冲区。
