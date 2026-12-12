@@ -70,6 +70,28 @@ echo decoded.message # Hello, niya
 nimble test
 ```
 
+## Documentation & Examples
+
+- [Developer Guide](docs/guide.md) — architecture, modules, pools, sandboxing, WebAPIs, Node.js FS, and FFI
+- [API Reference](docs/api.md) — complete public API summary
+- Examples:
+  - [examples/basic_eval.nim](examples/basic_eval.nim) — JS evaluation, host functions, JSON interop
+  - [examples/ts_plugin_pool.nim](examples/ts_plugin_pool.nim) — TypeScript `compileTS`, `Hook`, `RuntimePool`, `unmarshal`, timeout `interrupt`
+  - [examples/modules_and_node_fs.nim](examples/modules_and_node_fs.nim) — ES module linking + sandboxed `node:fs` / `node:buffer` / `node:path`
+  - [examples/webapi_and_eventloop.nim](examples/webapi_and_eventloop.nim) — `EventLoop`, `console`, `URL`, `fetch` policy
+  - [examples/python_demo.py](examples/python_demo.py) — calling NimoJS from Python via `ctypes`
+
+## Using from Python / C (Shared Library FFI)
+
+NimoJS can be compiled to a native shared library (`libnimojs.dylib` / `libnimojs.so` / `nimojs.dll`) and called from Python, C, Rust, Go, etc.
+
+```sh
+nimble build_lib
+python3 examples/python_demo.py
+```
+
+See [include/nimojs.h](include/nimojs.h) and [bindings/python/nimojs.py](bindings/python/nimojs.py).
+
 ## License
 
 Apache License 2.0.
