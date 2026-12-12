@@ -1,5 +1,5 @@
 # Package
-version       = "0.2.0"
+version       = "0.2.1"
 author        = "zhimoe"
 description   = "NimoJS: Nim JavaScript & TypeScript plugin runtime (QuickJS-NG static core + moejs/Pi sandbox architecture)"
 license       = "Apache-2.0"
