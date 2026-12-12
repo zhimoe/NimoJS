@@ -33,11 +33,13 @@ src/nimojs/
   webapi/bootstrap.js     Web API 初始化脚本(staticRead)
   node/                   node:fs/buffer/path/process，限 rootDir，默认只读
   node/bootstrap.js       node 模块初始化脚本(staticRead)
+  codemode.nim            CodeMode: async function 包装 + tools Proxy + ExecResult
+  codemode_bootstrap.js   tools Proxy 初始化脚本(staticRead)
   plugin/                 Pi + moejs 插件宿主(PluginHost)
   ffi/capi.nim            C ABI(include/nimojs.h) + Python 绑定
 ```
 
-依赖方向：`qjs` → `core/*` → `eventloop / webapi / node` → `plugin / ffi`；`nimojs.nim` 只负责聚合导出。
+依赖方向：`qjs` → `core/*` → `eventloop / webapi / node` → `codemode / plugin / ffi`；`nimojs.nim` 只负责聚合导出。
 
 已有能力：内存上限（可选）、线程安全 `interrupt()`、默认冻结内置原型、`disableDynamicCode`/`maxDynamicSource`、fs 越界与符号链接拦截、`allowUrl`/`fetchHandler`、模块图 `link/Resolver/Importer`、`unmarshal[T]`。
 
@@ -114,9 +116,9 @@ flowchart TB
 - [x] README/api 补 `Options` 全字段、线程模型（Runtime 非线程安全；仅 `interrupt()` 与 `EventLoop.post` 可跨线程）、node/fetch 权限模型（`docs/api.md` 增加 Runtime Options / Threading Model / Sandbox & Permission Model，README 增加摘要）。
 
 ### P3 功能缺口
-- [ ] CodeMode（见 §2，当前完全没有）。
+- [x] CodeMode（见 §2）：已实现 `nimojs/codemode` 的 `runCodeMode`、`ExecResult`、`logs/metrics`、`tools` Proxy、同步/异步/Future 工具、顶层 `await`/`return`、总超时/工具超时/OOM、错误栈回映射；测试覆盖 `tests/test_codemode.nim`。
 - [ ] 插件清单与 per-plugin capability（当前仅全局 `enableWebApi/enableNode`）。
-- [ ] 异步工具桥（当前需手工 `newPromise` + `post`）。
+- [ ] 异步工具桥（CodeMode 已提供 `asyncTool`/`futureTool`；PluginHost 的插件工具仍需手工 `newPromise` + `post`）。
 
 ## 5. 设计决策记录
 - 以当前代码为基础演进，不按早期 GPT 设计稿重写：现有 Pi 兼容、TS、模块图、node/webapi 已满足"生态插件"目标。
@@ -126,3 +128,8 @@ flowchart TB
 - 保留纯 Nim 解析器做 TS 擦除与模块元数据提取：QuickJS 模块 API 只能在校验/链接时报告依赖，无法做保留行列的类型擦除；静态 import/export 列表需要在求值前提供给 `link`/`Resolver`。解析器按“合法输入必须接受、非法输入只抛 `SyntaxError`、绝不越界”约束，`tests/test_syntax.nim` 用前缀/字节变异 fuzz 守住这条线。
 - 并发模型：`Runtime` 本身单线程；`RuntimePool` 的跨线程复用依赖 arc/orc/yrc 的 ref 模型，refc 不支持。池把 runtime 交给另一个线程复用前调用 `JS_UpdateStackTop`，否则 QuickJS 会拿创建线程的栈顶做溢出检查并误报 `RangeError`。
 - 泄漏诊断默认编译掉；`-d:nimojsDumpLeaks` 打开 QuickJS `ENABLE_DUMPS`，`JS_ABORT_ON_LEAKS` 让 CI 在对象/字符串/atom/内存泄漏时直接失败。
+- CodeMode：用 `compileFunction(async: true)` 包装用户代码（等价 async IIFE），前置 `"use strict";`；包装前缀占 3 行，语法/运行时栈把 `<codemode>:N` 回映射到用户行，并过滤 `<init>` / `<codemode-init>` / native 帧。
+- CodeMode 工具面：`tools` Proxy 只枚举已知名字；宿主按名路由并复核 JSON 参数大小、JSON 可序列化与结果大小。同步 handler 返回 `JsonNode`；async handler 通过 `ToolContext.resolve/reject` 从任意线程经 `EventLoop.post` 回投；Future adapter 处理已完成 Future，并为 pending Future 挂回调。
+- CodeMode 每次调用新建 runtime，默认使用 `codeModeOptions()`；`execTimeoutMs` 会收紧 `runtime.timeoutMs`，工具超时、总超时、无进展分别返回结构化错误。
+- 宿主错误名：冻结 `Error.prototype` 后 `name` 不可写，`JS_SetPropertyStr` 会静默失败；改用 `JS_DefinePropertyValueStr` 定义自有属性，`ToolError` / `RangeError` 等名称在 JS 侧可见。
+- yrc 关闭：`detachLiveValues` 在 `liveLock` 内只做指针快照并置 `closed`，释放锁后再清 `JsValue.rt`；否则 yrc 循环回收触发的析构会重入同一把锁而死锁。

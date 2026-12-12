@@ -6,3 +6,4 @@ import ./test_eventloop_webapi_node
 import ./test_pi_plugin
 import ./test_limits
 import ./test_pool_threads
+import ./test_codemode

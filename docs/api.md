@@ -107,10 +107,40 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
 | `ResolveError` | Module import resolution failure (`file`, `line`, `col`, `specifier`). |
 | `HookNotFoundError` / `NotCallableError` / `ForeignObjectError` / `TooLargeError` | Host API contract errors. |
 
+## CodeMode (`import nimojs/codemode`)
+
+| Proc | Description |
+|---|---|
+| `runCodeMode(code, tools, opts = defaultCodeModeOptions()): ExecResult` | Compile and invoke `code` as a fresh async sandbox. Top-level `await` and `return` work. |
+| `syncTool(name, handler, description = "")` | `handler(args: JsonNode): JsonNode`; `args` is the JSON array of call arguments. |
+| `asyncTool(name, handler, description = "")` | `handler(args, ctx: ToolContext)`; call `ctx.resolve(value)` / `ctx.reject(message)` from any thread. |
+| `futureTool(name, handler, description = "")` | `handler(args): Future[JsonNode]`; pending futures need an asyncdispatch dispatcher. |
+| `defaultCodeModeOptions(): CodeModeOptions` | Strict defaults: `codeModeOptions()` plus a 5 s overall deadline, 1 MiB tool args, 4 MiB tool results/output, and log caps. |
+
+`ExecResult` fields: `ok`, `value: JsonNode`, `logs: seq[string]`,
+`errorKind`, `errorMessage` (includes the JS stack when available), and
+`metrics`. `ExecMetrics` reports `durationMs`, `toolCalls`, `logCount`,
+`allocBytes` and `peakBytes`. `ExecErrorKind` is one of `eekNone`, `eekSyntax`,
+`eekRuntime`, `eekTool`, `eekTimeout`, `eekMemoryLimit`, `eekInterrupted`,
+`eekConfig`, `eekInternal`.
+
+`CodeModeOptions` fields: `runtime: Options` (start from
+`defaultCodeModeOptions()`), `typeScript`, `execTimeoutMs` (0 = none),
+`toolTimeoutMs` (0 = rely on the overall deadline), `maxToolArgBytes`,
+`maxToolResultBytes`, `maxOutputBytes`, `maxLogs`, `maxLogBytes`.
+
+With the defaults, user code runs in strict mode with `eval`/`Function`
+disabled and frozen intrinsics; `require`/`process` are absent and `fetch`
+rejects unless the host opts into a handler. `tools` is a Proxy over the
+authorized names only: unknown tools raise `ToolError`, and reserved names
+(`then`, `toJSON`, `inspect`, `constructor`, `prototype`, `__proto__`) are
+rejected during setup. Each call creates and closes its own runtime.
+
 ## Extension Packages
 - `nimojs/eventloop/eventloop`: `newEventLoop(rt)`, `el.post(cb)`, `el.tick()`, `el.run(timeoutMs)`, `el.hasPending()`.
 - `nimojs/webapi/webapi`: `installWebApi(rt, WebApiOptions)`.
 - `nimojs/node/node`: `installNode(rt, NodeOptions): Resolver`.
+- `nimojs/codemode`: `runCodeMode`, `syncTool`, `asyncTool`, `futureTool`.
 - `nimojs/ffi/capi`: C ABI shared library (`include/nimojs.h`, `bindings/python/nimojs.py`).
 
 - `nimojs/plugin/plugin`: `newPluginHost`, `loadExtension`, `loadExtensionFile`, `callTool`, `callCommand`, `emitEvent` (Pi-style extensions).

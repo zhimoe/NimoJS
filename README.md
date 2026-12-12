@@ -13,6 +13,7 @@
   - `nimojs/eventloop/eventloop`: `setTimeout`, `setInterval`, `setImmediate`, `clear*`, thread-safe `post()`.
   - `nimojs/webapi/webapi`: `console`, `URL`, `URLSearchParams`, `Headers`, `Request`, `Response`, `fetch` (with `allowUrl` policy & `AbortSignal`), `ReadableStream`/`WritableStream`/`TransformStream`, `TextEncoder`/`TextDecoder`, `structuredClone`, `atob`/`btoa`, `performance`, `crypto`.
   - `nimojs/node/node`: Sandboxed `node:fs`, `node:fs/promises`, `node:buffer`, `node:path`, `node:process` confined strictly to `rootDir` (blocks `..` & symlink escapes with `EACCES`, read-only `EROFS` by default, `allowHook`).
+- **CodeMode (`nimojs/codemode`)**: Run untrusted, LLM-generated async JS/TS with a host-routed `tools` Proxy, captured console logs, per-run timeout/memory limits, and a structured `ExecResult` (value, logs, error kind/message/stack, metrics). Supports sync, callback-async and `Future` tools plus top-level `await`/`return`.
 - **Cross-Language FFI**: Compiles to `libnimojs.dylib`/`.so`/`.dll` ([include/nimojs.h](include/nimojs.h), [bindings/python/nimojs.py](bindings/python/nimojs.py)).
 
 ## Installation (Nimble)
@@ -55,6 +56,30 @@ let decoded = rt.unmarshal(res, TaskOut)
 echo decoded.message # Hello, niya
 ```
 
+## CodeMode
+
+`nimojs/codemode` runs one piece of untrusted async JS/TS in a fresh sandbox and
+routs every tool call through the host:
+
+```nim
+import std/json
+import nimojs/codemode
+
+let r = runCodeMode("""
+  const sum = await tools.add(2, 3);
+  return {sum};
+""", [syncTool("add", proc(args: JsonNode): JsonNode =
+  %* (args[0].getInt + args[1].getInt))])
+
+if r.ok: echo r.value
+else: echo r.errorKind, ": ", r.errorMessage
+```
+
+The default `defaultCodeModeOptions()` uses `codeModeOptions()` (32 MiB, 5 s,
+frozen intrinsics, dynamic code disabled). Async tools use `asyncTool` with
+`ctx.resolve` / `ctx.reject`, or `futureTool` for `Future[JsonNode]`. Logs are
+capped, tool calls are counted, and errors keep user-relative stack lines.
+
 ## Threading & Sandbox Model
 
 - A `Runtime` is used by one thread at a time. `interrupt()` is safe from any
@@ -96,6 +121,7 @@ atom or memory leak when a runtime is closed.
   - [examples/modules_and_node_fs.nim](examples/modules_and_node_fs.nim) — ES module linking + sandboxed `node:fs` / `node:buffer` / `node:path`
   - [examples/webapi_and_eventloop.nim](examples/webapi_and_eventloop.nim) — `EventLoop`, `console`, `URL`, `fetch` policy
   - [examples/pi_plugin_demo.nim](examples/pi_plugin_demo.nim) — Pi-style TypeScript extension (`registerTool`, sandboxed `node:fs` & `node:process`)
+  - [examples/codemode.nim](examples/codemode.nim) — CodeMode with sync, async and Future tools
   - [examples/python_demo.py](examples/python_demo.py) — calling NimoJS from Python via `ctypes`
 
 ## Using from Python / C (Shared Library FFI)

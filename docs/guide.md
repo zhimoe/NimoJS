@@ -111,7 +111,47 @@ let rt = newRuntime(Options(
 
 ---
 
-## 6. Calling NimoJS from Python & Other Languages (C ABI)
+## 6. CodeMode (`nimojs/codemode`)
+
+CodeMode runs one piece of untrusted, LLM-generated async JS/TS in a fresh
+runtime and routes all tool calls through the host:
+
+```nim
+import std/json
+import nimojs/codemode
+
+let tools = [
+  syncTool("read_file", proc(args: JsonNode): JsonNode =
+    %*{"path": args[0].getStr, "content": "..."}),
+  asyncTool("search", proc(args: JsonNode, ctx: ToolContext) =
+    ctx.resolve(%*{"hits": ["a", "b"]})),
+]
+let r = runCodeMode("""
+  const file = await tools.read_file("README.md");
+  const found = await tools.search(file.path);
+  return {path: file.path, hits: found.hits};
+""", tools)
+if r.ok:
+  echo r.value
+else:
+  echo r.errorKind, ": ", r.errorMessage
+```
+
+- `args` is the JSON array of call arguments; the host revalidates the name,
+  JSON-serializability and size limits before invoking a handler.
+- The default `defaultCodeModeOptions()` is strict: `codeModeOptions()` limits,
+  strict mode, frozen intrinsics, dynamic code disabled, a 5 s overall
+  deadline, and tool arg/result/output/log caps.
+- `tools` is a Proxy over the authorized names. Node/`require` are not
+  installed, `fetch` rejects unless the host configures it, and each call closes
+  its runtime on return.
+- Async handlers call `ctx.resolve(value)` / `ctx.reject(message)` (safe from
+  any thread); `futureTool` adapts `Future[JsonNode]`. Top-level `await` and
+  `return` are supported, and error stacks are mapped back to user line numbers.
+
+---
+
+## 7. Calling NimoJS from Python & Other Languages (C ABI)
 
 NimoJS compiles into a native shared library (`libnimojs.dylib` / `libnimojs.so` / `nimojs.dll`) exposing a stable C ABI ([include/nimojs.h](../include/nimojs.h)):
 
@@ -137,7 +177,7 @@ See [examples/python_demo.py](../examples/python_demo.py) for a full runnable de
 
 ---
 
-## 7. Pi-style & moejs-style Plugins (`nimojs/plugin/plugin`)
+## 8. Pi-style & moejs-style Plugins (`nimojs/plugin/plugin`)
 
 ```nim
 import nimojs/plugin/plugin
