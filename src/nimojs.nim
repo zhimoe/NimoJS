@@ -108,6 +108,8 @@ type
     rejectionTracker*: proc(p: JsValue, op: PromiseRejectionOp) {.closure.}
     statsObj*: Stats
     closed*: bool
+    liveLock: Lock
+    live: HashSet[pointer]   ## addresses of live JsValueObj owned by this runtime
 
 var gNextRtId {.global.}: Atomic[uint64]
 var gDispatchInstalled {.global.}: Atomic[bool]
@@ -117,17 +119,29 @@ var gDispatchInstalled {.global.}: Atomic[bool]
 # ---------------------------------------------------------------------------
 
 proc `=destroy`*(v: var JsValueObj) =
-  if v.rt != nil and not v.rt.closed and v.rt.qjsRt != nil:
-    nqjs_free_value_rt(v.rt.qjsRt, v.raw)
-    v.rt = nil
+  let rt = v.rt
+  if rt != nil:
+    acquire(rt.liveLock)
+    # `close()` detaches every live value (sets v.rt = nil) under this same lock.
+    if v.rt != nil and not rt.closed and rt.qjsRt != nil:
+      nqjs_free_value_rt(rt.qjsRt, v.raw)
+      rt.live.excl(cast[pointer](addr v))
+      v.rt = nil
+    release(rt.liveLock)
+
+proc track(rt: Runtime, v: JsValue): JsValue =
+  acquire(rt.liveLock)
+  rt.live.incl(cast[pointer](v))
+  release(rt.liveLock)
+  v
 
 proc wrapOwned*(rt: Runtime, raw: RawJSValue): JsValue =
   ## Takes ownership of a JSValue (caller must NOT free `raw`).
-  JsValue(rt: rt, raw: raw)
+  rt.track(JsValue(rt: rt, raw: raw))
 
 proc wrapDup*(rt: Runtime, raw: RawJSValue): JsValue =
   ## Duplicates `raw` and returns an owned JsValue.
-  JsValue(rt: rt, raw: nqjs_dup_value(rt.qjsCtx, raw))
+  rt.track(JsValue(rt: rt, raw: nqjs_dup_value(rt.qjsCtx, raw)))
 
 # ---------------------------------------------------------------------------
 # Value constructors & predicates
@@ -506,11 +520,20 @@ proc drainMicrotasks*(rt: Runtime) =
 
 proc close*(rt: Runtime) =
   if rt == nil or rt.closed: return
-  # Release all owned JsValue refs BEFORE setting rt.closed = true so their destructors call JS_FreeValueRT
   rt.modNamespace = nil
   rt.syntheticModules.clear()
   rt.callbacks.clear()
+  # Free every JsValue still referenced from Nim (locals, closures, GC-pending refs) before the
+  # context dies; QuickJS asserts on leaked objects. Detached values become inert `undefined`.
+  acquire(rt.liveLock)
+  for p in rt.live:
+    let o = cast[ptr JsValueObj](p)
+    nqjs_free_value_rt(rt.qjsRt, o.raw)
+    o.raw = nqjs_undefined()
+    o.rt = nil
+  rt.live.clear()
   rt.closed = true
+  release(rt.liveLock)
   if rt.qjsCtx != nil:
     JS_FreeContext(rt.qjsCtx)
     rt.qjsCtx = nil
@@ -559,6 +582,8 @@ proc newRuntime*(opts = Options()): Runtime =
     interruptFlag: flagPtr,
     nextCbId: 1
   )
+  initLock(result.liveLock)
+  result.live = initHashSet[pointer]()
   JS_SetContextOpaque(qctx, cast[pointer](result))
   nqjs_set_module_loader(qrt, cast[pointer](qjsModuleNormalize), cast[pointer](qjsModuleLoader), cast[pointer](result))
   JS_SetHostPromiseRejectionTracker(qrt, qjsPromiseRejectionTracker, cast[pointer](result))

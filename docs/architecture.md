@@ -86,7 +86,7 @@ flowchart TB
 - [x] `memoryLimit` 默认 0（不限）：给不可信场景提供保守默认或预设（已加 `codeModeOptions()` / `pluginOptions()`）。
 - [ ] `capi.nim` 的 `gRuntimes/gModules/gNextHandle` 无锁，多线程有数据竞争。
 - [ ] `console` 无条数/字节上限。
-- [ ] `JsValue`（ref）在 `Runtime.close()` 后或跨线程被释放有 use-after-free 风险，需集中追踪/失效化并加压力测试。
+- [x] `JsValue`（ref）在 `Runtime.close()` 后或跨线程被释放有 use-after-free 风险，需集中追踪/失效化并加压力测试。
 
 ### P1 结构
 - [ ] `nimojs.nim` 859 行单文件，需拆分。
