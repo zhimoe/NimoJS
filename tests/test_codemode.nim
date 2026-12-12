@@ -166,6 +166,26 @@ suite "CodeMode":
     check never.errorKind == eekRuntime
     check "never settled" in never.errorMessage
 
+  test "abortCheck cancels and short-circuits":
+    var opts = defaultCodeModeOptions()
+    opts.abortCheck = proc(): bool = true
+    let before = runCodeMode("return 1;", [], opts)
+    check before.errorKind == eekInterrupted
+    check "aborted" in before.errorMessage
+
+    var checks = 0
+    var loopOpts = defaultCodeModeOptions()
+    loopOpts.execTimeoutMs = 5000
+    loopOpts.abortCheck = proc(): bool =
+      inc checks
+      checks >= 3
+    let during = runCodeMode(
+      "await new Promise((resolve) => setTimeout(resolve, 1000)); return 1;",
+      [], loopOpts)
+    check during.errorKind == eekInterrupted
+    check "aborted" in during.errorMessage
+    check checks >= 3
+
   test "memory limit":
     var opts = defaultCodeModeOptions()
     opts.runtime.memoryLimit = 2 * 1024 * 1024

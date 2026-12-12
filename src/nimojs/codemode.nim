@@ -55,6 +55,7 @@ type
     typeScript*: bool
     execTimeoutMs*: int64      ## overall deadline for the async function; 0 = none
     toolTimeoutMs*: int64      ## per async tool call; 0 = rely on execTimeoutMs
+    abortCheck*: proc(): bool {.closure.} ## polled by the host; true cancels the run
     maxToolArgBytes*: int
     maxToolResultBytes*: int
     maxOutputBytes*: int
@@ -249,6 +250,9 @@ proc runCodeMode*(code: string, tools: openArray[CodeModeTool],
     toolNames.add(t.name)
   toolNames.sort()
 
+  if opts.abortCheck != nil and opts.abortCheck():
+    return fail(eekInterrupted, "codemode: execution aborted")
+
   let body = "\"use strict\";\n" & code
   var script: Script
   try:
@@ -422,6 +426,8 @@ proc runCodeMode*(code: string, tools: openArray[CodeModeTool],
         state = pr.state
         settled = pr.result
         break
+      if opts.abortCheck != nil and opts.abortCheck():
+        return fail(eekInterrupted, "codemode: execution aborted")
       let now = nowMs()
       if opts.execTimeoutMs > 0 and now - startMs >= float64(opts.execTimeoutMs):
         timedOut = true
