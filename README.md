@@ -117,8 +117,9 @@ atom or memory leak when a runtime is closed.
 
 On Windows, `nimble build_lib` produces `nimojs.dll` for the Python/C FFI;
 put the MinGW runtime directory on `PATH` when loading a MinGW-built DLL, or
-build with `NIMOJS_CC=vcc nimble build_lib` (and use the same variable for
-`test` / `test_refc` / `test_leaks`). CI runs both the MinGW and MSVC paths.
+build with `NIMOJS_CC=vcc nimble build_lib`. Under MSVC use `nimble test_orc`,
+`nimble test_refc` and `nimble test_leaks_orc`: Nim 2.4.2's yrc runtime does not
+compile with MSVC, so yrc is covered by the MinGW job. CI runs both toolchains.
 
 ## Documentation & Examples
 

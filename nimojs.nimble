@@ -21,8 +21,14 @@ task test, "Run the full NimoJS test suite under yrc and orc":
 task test_refc, "Run the full NimoJS test suite under refc (Nim's default)":
   exec "nim c" & ccArg & " -r --mm:refc tests/test_all.nim"
 
+task test_orc, "Run the full test suite under orc only (MSVC has no yrc in Nim 2.4.2)":
+  exec "nim c" & ccArg & " -r --mm:orc tests/test_all.nim"
+
 task test_leaks, "Assert no QuickJS object/string/atom/memory leaks (ENABLE_DUMPS)":
   exec "nim c" & ccArg & " -r -d:nimojsDumpLeaks --mm:yrc tests/check_leaks.nim"
+  exec "nim c" & ccArg & " -r -d:nimojsDumpLeaks --mm:orc tests/check_leaks.nim"
+
+task test_leaks_orc, "Leak assertion under orc only (for backends without yrc)":
   exec "nim c" & ccArg & " -r -d:nimojsDumpLeaks --mm:orc tests/check_leaks.nim"
 
 task build_lib, "Build C ABI shared library (libnimojs.dylib / .so / .dll) for Python/C/FFI":

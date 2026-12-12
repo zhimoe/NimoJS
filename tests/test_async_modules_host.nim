@@ -99,18 +99,20 @@ suite "NimoJS Async, Generators, ES Modules & Host Embedding":
     check req.prompt == "hello [secret-123]"
     check req.n == 3
 
-  test "Thread-safe Interrupt stops infinite loop":
-    let rt = newRuntime()
-    var thr: Thread[Runtime]
-    proc stopper(r: Runtime) {.thread.} =
-      sleep(40)
-      r.interrupt("timeout exceeded")
-    createThread(thr, stopper, rt)
-    expect InterruptedError:
-      discard rt.eval("for (;;) {}")
-    joinThread(thr)
-    rt.clearInterrupt()
-    check rt.eval("1 + 1").numVal == 2.0
+  # A Runtime ref must not cross threads under refc/orc; only yrc is safe.
+  when defined(gcYrc):
+    test "Thread-safe Interrupt stops infinite loop":
+      let rt = newRuntime()
+      var thr: Thread[Runtime]
+      proc stopper(r: Runtime) {.thread.} =
+        sleep(40)
+        r.interrupt("timeout exceeded")
+      createThread(thr, stopper, rt)
+      expect InterruptedError:
+        discard rt.eval("for (;;) {}")
+      joinThread(thr)
+      rt.clearInterrupt()
+      check rt.eval("1 + 1").numVal == 2.0
 
   test "MemoryLimit, DisableDynamicCode, Frozen vs MutableIntrinsics":
     let rtMem = newRuntime(Options(memoryLimit: 256 * 1024))

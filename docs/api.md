@@ -56,8 +56,9 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
 
 ### Threading Model
 - A `Runtime` must be used by one thread at a time. `rt.interrupt(reason)` is
-  safe from any thread; call `rt.clearInterrupt()` from the owning thread before
-  reuse.
+  safe from any thread, but moving the Nim `Runtime` ref itself to another
+  thread requires `--mm:yrc`; with refc/orc pass its address/pointer instead.
+  Call `rt.clearInterrupt()` from the owning thread before reuse.
 - `RuntimePool.acquire` / `release` are lock-protected. Cross-thread pool use
   requires `--mm:yrc`, the thread-safe cycle collector. `refc` cannot move a
   Nim ref between threads. Under ORC the cycle-root list is a thread-local

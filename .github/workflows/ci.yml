@@ -63,12 +63,15 @@ jobs:
       - uses: jiro4989/setup-nim-action@v2
         with:
           nim-version: '2.4.2'
-      - name: Test (yrc + orc, MSVC)
-        run: nimble test
+      # Nim 2.4.2's yrc runtime (system/seqs_v2.nim) does not compile with
+      # MSVC: std/sysatomics has no atomicFetchAdd in the someVcc branch.
+      # The MinGW job covers yrc; MSVC covers orc and refc.
+      - name: Test (orc, MSVC)
+        run: nimble test_orc
       - name: Test (refc, MSVC)
         run: nimble test_refc
       - name: Leak assertion (ENABLE_DUMPS, MSVC)
-        run: nimble test_leaks
+        run: nimble test_leaks_orc
       - name: Build FFI library (MSVC)
         run: nimble build_lib
       - name: Threaded FFI check (MSVC)

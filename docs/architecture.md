@@ -109,7 +109,7 @@ flowchart TB
 - [x] `bindings/python/__pycache__` 不应入库（当前无跟踪文件，`.gitignore` 已覆盖）。
 
 ### P2 平台与测试
-- [x] CI 仅 ubuntu：补 macOS、Windows（`ci.yml` 使用 ubuntu/macos/windows 矩阵，跑 yrc+orc、refc、泄漏断言和 FFI 构建；Unix 与 Windows MinGW 运行线程 FFI 检查。另加 `windows-latest (MSVC)` job，用 `NIMOJS_CC=vcc` 跑三套测试、DLL 构建和 FFI 检查。Windows 实跑仍以 CI 首次结果为准）。
+- [x] CI 仅 ubuntu：补 macOS、Windows（`ci.yml` 使用 ubuntu/macos/windows 矩阵，跑 yrc+orc、refc、泄漏断言和 FFI 构建；Unix 与 Windows MinGW 运行线程 FFI 检查。另加 `windows-latest (MSVC)` job，用 `NIMOJS_CC=vcc` 跑 orc+refc、DLL 构建和 FFI 检查；Nim 2.4.2 的 yrc 运行时（`system/seqs_v2.nim`）在 `someVcc` 分支缺 `atomicFetchAdd`，MSVC 下不编译 yrc，yrc 由 MinGW job 覆盖）。
 - [x] `qjs/quickjs.nim` 无 MSVC/MinGW 编译与链接分支（MSVC 用 `/I`、`/std:c11`、`/D_CRT_SECURE_NO_WARNINGS` 与 `kernel32.lib`；MinGW 用 `-I`、`-lkernel32`。CI 的 Windows job 使用 MinGW，另加 `windows-latest (MSVC)` job 通过 `NIMOJS_CC=vcc` 跑同一套任务；两者均待首次实跑确认）。
 - [x] 启用 `JS_SetDumpFlags(JS_DUMP_LEAKS)` 做泄漏断言（`-d:nimojsDumpLeaks` 打开 `ENABLE_DUMPS`；`nimble test_leaks` 在关闭每个 runtime 前设置 `JS_ABORT_ON_LEAKS`，泄漏即 abort；已用故意泄漏的 raw JSValue 做阳性对照）。
 - [x] 缺测试：超时、OOM、深递归、池污染、并发池、FFI 多线程（已补 OOM 与池污染；并发池在 yrc 下跑 4 线程 acquire/release；FFI 多线程由 `tests/check_ffi_threads.py` 覆盖）。
