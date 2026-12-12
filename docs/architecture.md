@@ -1,0 +1,113 @@
+# NimoJS 架构：现状、目标、计划与待修复
+
+目标：为 Nim 编写的 `niya` agent 提供类似 Go `moejs` 的嵌入式 JS 运行时，解决两件事：
+1. **CodeMode**：安全执行 LLM 现场生成的 JS，通过受控工具编排并返回结构化结果。
+2. **生态插件**：兼容 Pi 风格扩展（`export default (pi) => {...}`）与 moejs 风格 Hook 插件，支持 JS/TS。
+
+基线：v0.2.1（`7175e37`）。以下"现状"来自源码阅读，未运行测试。
+
+---
+
+## 1. 现状架构（已实现）
+
+```text
+src/nimojs.nim            公共 API 单文件(~860行): Runtime/Module/Hook/JsValue/RuntimePool/JSON/compile*
+src/nimojs/
+  qjs/quickjs.nim         静态编译 QuickJS-NG + FFI
+  qjs/qjs_bridge.c        JSValue 宏封装、中断标志回调、模块加载钩子
+  qjs/quickjs-ng/         vendored 于 srcDir 内
+  syntax/                 纯 Nim JS/TS lexer+parser (~3300行)
+  ts/strip.nim            TS 类型擦除(保留行号)
+  engine/errors.nim       错误层级
+  eventloop/              setTimeout/Interval/Immediate、线程安全 post
+  webapi/                 console/URL/Headers/Request/Response/fetch/Streams/TextEncoder/crypto...
+  node/                   node:fs/buffer/path/process，限 rootDir，默认只读
+  plugin/                 Pi + moejs 插件宿主(PluginHost)
+  ffi/capi.nim            C ABI(include/nimojs.h) + Python 绑定
+```
+
+依赖方向：`qjs` → `nimojs.nim` → `eventloop / webapi / node` → `plugin` / `ffi`。
+
+已有能力：内存上限（可选）、线程安全 `interrupt()`、默认冻结内置原型、`disableDynamicCode`/`maxDynamicSource`、fs 越界与符号链接拦截、`allowUrl`/`fetchHandler`、模块图 `link/Resolver/Importer`、`unmarshal[T]`。
+
+## 2. 目标架构
+
+```mermaid
+flowchart TB
+  Niya["niya agent"] --> CM["codemode (新)"]
+  Niya --> PH["plugin host (Pi/moejs)"]
+  CM --> RT["runtime core"]
+  PH --> RT
+  PH --> Ext["eventloop / webapi / node"]
+  CM --> Ext
+  RT --> QJS["qjs 绑定 + QuickJS-NG"]
+  FFI["ffi / python"] --> RT
+```
+
+要点：
+- **一个核心，两套策略**：CodeMode 与插件共用 `Runtime`，用两套默认 `Options` 区分信任级别，不另建 `JsSandbox`。
+
+| 维度 | CodeMode | Plugin |
+| :-- | :-- | :-- |
+| 生命周期 | 每次任务新建，用完销毁 | 编译一次，`RuntimePool` 复用 |
+| 信任 | 低 | 中 |
+| 默认限额 | 16–32 MiB，3–10 s，禁动态代码 | 32–64 MiB，Hook 0.5–2 s |
+| 权限 | 仅注入会话授权的 tools | 按插件 capability 开关 webapi/node/fetch |
+| 失败 | 结构化错误回传 LLM 重试 | 销毁脏实例、熔断计数、超阈值禁用 |
+
+- **core 内部拆分**：`value / runtime / module / pool / json / options`，`nimojs.nim` 仅 re-export。
+- **资源护栏内建于 core**：deadline 超时、可配栈、`CanBlock=false`、内存默认值、日志上限。
+- **`codemode` 模块**（新）：
+  - `runCodeMode(code, tools, opts): ExecResult`
+  - `ExecResult { ok, value: JsonNode, logs, errorKind, errorMessage(含 stack), metrics }`
+  - 代码自动包成 async IIFE；注入 `tools` Proxy，宿主按名路由、二次校验参数。
+  - 工具支持同步 handler 与异步（Future 或 `EventLoop.post`）并自动 resolve Promise。
+- **插件宿主**：保持 Pi 写法为主；可选清单（capabilities/limits/hooks）；每插件独立 runtime 与限额、熔断计数。
+- **平台**：Linux / macOS / Windows（MinGW、MSVC）CI。
+
+## 3. 路线图（TODO Plan）
+
+| 阶段 | 内容 | 验收 |
+| :-- | :-- | :-- |
+| **M1 护栏** | 修复 §4 的 P0 | 死循环/OOM/深递归/日志炸弹测试通过 |
+| **M2 重构** | 拆分 `nimojs.nim`；JS 初始化脚本移到 `.js` + `staticRead`；`config.nims` 不再强制 `yrc` | API 不变，现有测试全绿，yrc/orc 双跑 |
+| **M3 CodeMode** | `codemode.nim`、`ExecResult`、tools Proxy、async 工具桥 | 用例：顶层 await/return、工具调用、错误堆栈回传、超时 |
+| **M4 插件治理** | 插件清单、per-plugin capability/限额、熔断与禁用、池熔断 | 恶意/超时插件被隔离，不影响宿主与其他插件 |
+| **M5 平台与质量** | CI 矩阵、泄漏检测、FFI 线程安全、解析器策略 | 三平台 CI 绿；`DUMP_LEAKS` 零泄漏 |
+| **M6 文档** | 更新 README / api / guide，写线程模型与权限模型 | 文档与代码一致 |
+
+## 4. 待修复清单（Need Fix）
+
+### P0 安全与正确性
+- [ ] 无内置超时：只有 `interruptFlag`。在 C 回调加 monotonic deadline，`Options.timeoutMs`，每次 `eval/call` 自动设置与清除。
+- [ ] `RuntimePool.release` 不区分脏实例：超时/OOM/异常的 runtime 应销毁，并加内存高水位检查。
+- [ ] 未调用 `JS_SetCanBlock(false)`，`Atomics.wait` 可阻塞宿主。
+- [ ] 栈上限硬编码 1 MiB：加 `Options.maxStackBytes`。
+- [ ] `memoryLimit` 默认 0（不限）：给不可信场景提供保守默认或预设。
+- [ ] `capi.nim` 的 `gRuntimes/gModules/gNextHandle` 无锁，多线程有数据竞争。
+- [ ] `console` 无条数/字节上限。
+- [ ] `JsValue`（ref）在 `Runtime.close()` 后或跨线程被释放有 use-after-free 风险，需集中追踪/失效化并加压力测试。
+
+### P1 结构
+- [ ] `nimojs.nim` 859 行单文件，需拆分。
+- [ ] 嵌入的 JS 字符串（冻结、queueMicrotask、dynamic code、webapi/node）散在 Nim 源码里。
+- [ ] 纯 Nim 解析器 ~3300 行仅用于依赖/导出提取与 TS 擦除：评估改用 QuickJS 模块 API，或补测试/模糊；`test_syntax.nim` 仅 74 行。
+- [ ] `config.nims` 全局 `mm:yrc` 影响下游，应只对 tests 生效，并声明支持矩阵。
+- [ ] `bindings/python/__pycache__` 不应入库。
+
+### P2 平台与测试
+- [ ] CI 仅 ubuntu：补 macOS、Windows。
+- [ ] `qjs/quickjs.nim` 无 MSVC/MinGW 编译与链接分支。
+- [ ] 启用 `JS_SetDumpFlags(JS_DUMP_LEAKS)` 做泄漏断言。
+- [ ] 缺测试：超时、OOM、深递归、池污染、并发池、FFI 多线程（现有测试共 ~900 行）。
+- [ ] README/api 补 `Options` 全字段、线程模型（Runtime 非线程安全；仅 `interrupt()` 与 `EventLoop.post` 可跨线程）、node/fetch 权限模型。
+
+### P3 功能缺口
+- [ ] CodeMode（见 §2，当前完全没有）。
+- [ ] 插件清单与 per-plugin capability（当前仅全局 `enableWebApi/enableNode`）。
+- [ ] 异步工具桥（当前需手工 `newPromise` + `post`）。
+
+## 5. 设计决策记录
+- 以当前代码为基础演进，不按早期 GPT 设计稿重写：现有 Pi 兼容、TS、模块图、node/webapi 已满足"生态插件"目标。
+- 旧稿中保留采纳的思想：资源护栏、池熔断、`ExecResult` 结构化反馈、tools 桥、async IIFE 包装。
+- 放弃的旧稿设计：`JsSandbox` 专用类型、强制 `plugin.json`、强制 `--mm:orc`、chronos 依赖、`vendor/` 目录布局。
