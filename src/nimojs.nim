@@ -14,6 +14,12 @@ export errors.NimoJsError, errors.InterruptedError, errors.MemoryLimitError,
        errors.TooLargeError, errors.InternalError
 export quickjs.RawJSValue, quickjs.JSContext, quickjs.JSRuntime, quickjs.JSModuleDef
 
+const
+  disableDynamicCodeJs = staticRead("nimojs/core/js/disable_dynamic_code.js")
+  capDynamicSourceJs = staticRead("nimojs/core/js/cap_dynamic_source.js")
+  queueMicrotaskJs = staticRead("nimojs/core/js/queue_microtask.js")
+  freezeIntrinsicsJs = staticRead("nimojs/core/js/freeze_intrinsics.js")
+
 type
   PromiseState* = enum
     psPending
@@ -602,56 +608,19 @@ proc newRuntime*(opts = Options()): Runtime =
 
   # Configure dynamic code restrictions & frozen intrinsics (moejs lockdown model)
   if opts.disableDynamicCode:
-    let disableJs = """
-      (function() {
-        const deny = function() { throw new EvalError("Dynamic code evaluation is disabled"); };
-        globalThis.eval = deny;
-        globalThis.Function = deny;
-      })();
-    """
-    let r = JS_Eval(qctx, disableJs.cstring, csize_t(disableJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
+    let r = JS_Eval(qctx, disableDynamicCodeJs.cstring, csize_t(disableDynamicCodeJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
     nqjs_free_value(qctx, r)
   elif opts.maxDynamicSource > 0:
-    let capJs = """
-      (function() {
-        const origEval = globalThis.eval;
-        const maxLen = """ & $opts.maxDynamicSource & """;
-        globalThis.eval = function(src) {
-          if (typeof src === "string" && src.length > maxLen) {
-            throw new RangeError("Dynamic source exceeds maximum length (" + maxLen + " bytes)");
-          }
-          return origEval(src);
-        };
-      })();
-    """
+    let capJs = capDynamicSourceJs.replace("__NIMO_MAX_DYNAMIC_SOURCE__", $opts.maxDynamicSource)
     let r = JS_Eval(qctx, capJs.cstring, csize_t(capJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
     nqjs_free_value(qctx, r)
 
   # Install queueMicrotask if not present
-  let qmtJs = """
-    if (typeof globalThis.queueMicrotask !== "function") {
-      globalThis.queueMicrotask = function(cb) {
-        if (typeof cb !== "function") throw new TypeError("queueMicrotask requires a function");
-        Promise.resolve().then(cb);
-      };
-    }
-  """
-  let qr = JS_Eval(qctx, qmtJs.cstring, csize_t(qmtJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
+  let qr = JS_Eval(qctx, queueMicrotaskJs.cstring, csize_t(queueMicrotaskJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
   nqjs_free_value(qctx, qr)
 
   if not opts.mutableIntrinsics:
-    let freezeJs = """
-      (function() {
-        for (const p of [
-          Object.prototype, Array.prototype, Function.prototype, String.prototype,
-          Number.prototype, Boolean.prototype, RegExp.prototype, Promise.prototype,
-          Map.prototype, Set.prototype, Error.prototype, TypeError.prototype
-        ]) {
-          try { Object.freeze(p); } catch (_) {}
-        }
-      })();
-    """
-    let fr = JS_Eval(qctx, freezeJs.cstring, csize_t(freezeJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
+    let fr = JS_Eval(qctx, freezeIntrinsicsJs.cstring, csize_t(freezeIntrinsicsJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
     nqjs_free_value(qctx, fr)
 
 proc stats*(rt: Runtime): Stats =
