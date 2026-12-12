@@ -61,3 +61,45 @@ suite "runtime lifecycle":
     rt.close()
     vals.setLen(0)
     GC_fullCollect()
+
+suite "runtime pool":
+  const src = "let n = 0; export function bump(){ return ++n } export function spin(){ for(;;){} }"
+  test "healthy runtimes are reused, state included":
+    let pool = newRuntimePool(compile("p.js", src), maxSize = 2)
+    let a = pool.acquire()
+    discard a.call(Hook(exportName: "bump"))
+    pool.release(a)
+    let b = pool.acquire()
+    check b == a
+    check b.call(Hook(exportName: "bump")).intVal == 2
+    pool.release(b)
+
+  test "timed-out runtime is discarded, not reused":
+    let pool = newRuntimePool(compile("p.js", src), opts = Options(timeoutMs: 50))
+    let a = pool.acquire()
+    expect InterruptedError:
+      discard a.call(Hook(exportName: "spin"))
+    check a.tainted
+    pool.release(a)
+    check a.closed
+    check pool.discarded == 1
+    let b = pool.acquire()
+    check b != a
+    check b.call(Hook(exportName: "bump")).intVal == 1
+    pool.release(b)
+
+  test "memory high-water mark discards fat runtimes":
+    let pool = newRuntimePool(compile("p.js", "export function f(){ globalThis.x = new Array(200000).fill(1) }"),
+                              maxRetainedBytes = 100_000)
+    let a = pool.acquire()
+    discard a.call(Hook(exportName: "f"))
+    pool.release(a)
+    check a.closed
+
+  test "pool full closes extras":
+    let pool = newRuntimePool(compile("p.js", src), maxSize = 1)
+    let a = pool.acquire()
+    let b = pool.acquire()
+    pool.release(a)
+    pool.release(b)
+    check b.closed

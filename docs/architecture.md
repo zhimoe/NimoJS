@@ -80,7 +80,7 @@ flowchart TB
 
 ### P0 安全与正确性
 - [x] 无内置超时：只有 `interruptFlag`。在 C 回调加 monotonic deadline，`Options.timeoutMs`，每次 `eval/call` 自动设置与清除。
-- [ ] `RuntimePool.release` 不区分脏实例：超时/OOM/异常的 runtime 应销毁，并加内存高水位检查。
+- [x] `RuntimePool.release` 不区分脏实例：超时/OOM/异常的 runtime 应销毁，并加内存高水位检查。
 - [x] 未调用 `JS_SetCanBlock(false)`，`Atomics.wait` 可阻塞宿主。
 - [x] 栈上限硬编码 1 MiB：加 `Options.maxStackBytes`。
 - [x] `memoryLimit` 默认 0（不限）：给不可信场景提供保守默认或预设（已加 `codeModeOptions()` / `pluginOptions()`）。

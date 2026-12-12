@@ -108,6 +108,7 @@ type
     rejectionTracker*: proc(p: JsValue, op: PromiseRejectionOp) {.closure.}
     statsObj*: Stats
     closed*: bool
+    tainted*: bool           ## set after timeout/interrupt/OOM; a tainted runtime must not be reused
     liveLock: Lock
     live: HashSet[pointer]   ## addresses of live JsValueObj owned by this runtime
 
@@ -258,16 +259,20 @@ proc checkException*(rt: Runtime, val: RawJSValue) =
 
   # Map interrupt & memory limit errors
   if rt.interruptFlag != nil and nqjs_take_expired(rt.interruptFlag) != 0:
+    rt.tainted = true
     raise newInterruptedError("timeout", errStack)
   if rt.interruptFlag != nil and rt.interruptFlag[] != 0:
     let reason = if rt.interruptReason.len > 0: rt.interruptReason else: "interrupted"
+    rt.tainted = true
     raise newInterruptedError(reason, errStack)
   let lowMsg = errMsg.toLowerAscii()
   if "interrupted" in lowMsg:
     let reason = if rt.interruptReason.len > 0: rt.interruptReason else: "interrupted"
+    rt.tainted = true
     raise newInterruptedError(reason, errStack)
   if "out of memory" in lowMsg or (rt.opts.memoryLimit > 0 and errName == "" and (errMsg == "null" or errMsg == "")):
     inc rt.statsObj.memoryLimitHits
+    rt.tainted = true
     raise newMemoryLimitError(rt.opts.memoryLimit, nqjs_memory_used(rt.qjsRt), errStack)
 
   let fullMsg =
@@ -883,9 +888,13 @@ type
     lock*: Lock
     idle*: seq[Runtime]
     maxSize*: int
+    maxRetainedBytes*: int64  ## idle runtimes using more heap than this are discarded (0 = no check)
+    discarded*: int64         ## runtimes destroyed instead of being returned to the pool
 
-proc newRuntimePool*(m: Module, maxSize = 8, opts = Options(), setupFn: proc(rt: Runtime) {.closure.} = nil): RuntimePool =
-  result = RuntimePool(modObj: m, opts: opts, setupFn: setupFn, maxSize: max(1, maxSize))
+proc newRuntimePool*(m: Module, maxSize = 8, opts = Options(), setupFn: proc(rt: Runtime) {.closure.} = nil,
+                     maxRetainedBytes: int64 = 0): RuntimePool =
+  result = RuntimePool(modObj: m, opts: opts, setupFn: setupFn, maxSize: max(1, maxSize),
+                       maxRetainedBytes: maxRetainedBytes)
   initLock(result.lock)
 
 proc acquire*(pool: RuntimePool): Runtime =
@@ -896,17 +905,40 @@ proc acquire*(pool: RuntimePool): Runtime =
     return result
   release(pool.lock)
   result = newRuntime(pool.opts)
-  if pool.setupFn != nil:
-    pool.setupFn(result)
-  result.load(pool.modObj)
+  try:
+    if pool.setupFn != nil:
+      pool.setupFn(result)
+    result.load(pool.modObj)
+  except CatchableError:
+    result.close()
+    raise
+
+proc retire*(pool: RuntimePool, rt: Runtime) =
+  ## Destroys `rt` instead of returning it to the pool.
+  if rt == nil: return
+  rt.close()
+  acquire(pool.lock)
+  inc pool.discarded
+  release(pool.lock)
 
 proc release*(pool: RuntimePool, rt: Runtime) =
+  ## Returns `rt` for reuse unless it is tainted (timeout/interrupt/OOM), closed, over the
+  ## retained-memory high-water mark, or the pool is full; those are destroyed.
   if rt == nil: return
-  rt.clearInterrupt()
-  rt.releaseCallData()
+  if rt.closed: return
+  var dirty = rt.tainted
+  if not dirty:
+    rt.clearInterrupt()
+    rt.releaseCallData()
+    if pool.maxRetainedBytes > 0 and rt.stats().allocBytes > pool.maxRetainedBytes:
+      dirty = true
+  if dirty:
+    pool.retire(rt)
+    return
   acquire(pool.lock)
   if pool.idle.len < pool.maxSize:
     pool.idle.add(rt)
+    release(pool.lock)
   else:
+    release(pool.lock)
     rt.close()
-  release(pool.lock)
