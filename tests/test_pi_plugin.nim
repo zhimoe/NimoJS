@@ -1,7 +1,6 @@
 import std/[unittest, json, os, tables]
 import nimojs
 import nimojs/node/node
-import nimojs/webapi/webapi
 import nimojs/plugin/plugin
 
 suite "NimoJS Pi & Niya Plugin Host":
@@ -24,6 +23,7 @@ suite "NimoJS Pi & Niya Plugin Host":
         env: {"NIYA_MODE": "sandbox"}.toTable()
       )
     ))
+    defer: host.close()
 
     const piExtTs = """
       import fs from "node:fs";
