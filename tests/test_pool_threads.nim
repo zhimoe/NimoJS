@@ -1,10 +1,12 @@
-## Concurrent RuntimePool regression. refc's shared-heap model cannot safely
-## move a Nim ref between threads, so this test runs under orc/yrc only.
+## Concurrent RuntimePool regression. Only yrc has a thread-safe cycle
+## collector: refc cannot move Nim refs between threads, and ORC's cycle-root
+## list is a threadvar, so releasing a cyclic Runtime registered by another
+## thread crashes in unregisterCycle (see the note in docs/architecture.md).
 
 import std/[unittest, atomics]
 import ../src/nimojs
 
-when defined(gcOrc) or defined(gcYrc):
+when defined(gcYrc):
   import std/typedthreads
 
   type

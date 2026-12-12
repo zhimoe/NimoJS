@@ -126,7 +126,7 @@ flowchart TB
 - 放弃的旧稿设计：`JsSandbox` 专用类型、强制 `plugin.json`、强制 `--mm:orc`、chronos 依赖、`vendor/` 目录布局。
 - 内存管理：库支持 `refc` / `orc` / `yrc`；`nimble test` 固定跑 yrc+orc，`test_refc` 覆盖默认收集器。FFI 共享库单独使用 `--mm:orc -d:useMalloc`，以避开 Nim 线程本地分配器在多外语线程下的活锁。
 - 保留纯 Nim 解析器做 TS 擦除与模块元数据提取：QuickJS 模块 API 只能在校验/链接时报告依赖，无法做保留行列的类型擦除；静态 import/export 列表需要在求值前提供给 `link`/`Resolver`。解析器按“合法输入必须接受、非法输入只抛 `SyntaxError`、绝不越界”约束，`tests/test_syntax.nim` 用前缀/字节变异 fuzz 守住这条线。
-- 并发模型：`Runtime` 本身单线程；`RuntimePool` 的跨线程复用依赖 arc/orc/yrc 的 ref 模型，refc 不支持。池把 runtime 交给另一个线程复用前调用 `JS_UpdateStackTop`，否则 QuickJS 会拿创建线程的栈顶做溢出检查并误报 `RangeError`。
+- 并发模型：`Runtime` 本身单线程；`RuntimePool` 的跨线程复用只用 yrc（线程安全的循环回收）。refc 不能跨线程移动 Nim ref；orc 的循环根 `roots` 是 `threadvar`，但 `rootIdx` 存在对象上，若一个 cyclic ref 在线程 A 注册、在线程 B 释放最后一个引用，`unregisterCycle` 会拿 B 的 roots 去索引 A 写入的 `rootIdx`，读写越界并 SIGSEGV。最小复现：主线程把同一 cyclic 对象放进 Table 后 `clear()`（非最后引用，注册到主线程 roots），工作线程对持有最后引用的 seq `setLen(0)`（在 worker 的 roots 上 unregister）→ 崩溃；该线程模型用 yrc 不会崩。池把 runtime 交给另一个线程复用前调用 `JS_UpdateStackTop`，否则 QuickJS 会拿创建线程的栈顶做溢出检查并误报 `RangeError`。
 - 泄漏诊断默认编译掉；`-d:nimojsDumpLeaks` 打开 QuickJS `ENABLE_DUMPS`，`JS_ABORT_ON_LEAKS` 让 CI 在对象/字符串/atom/内存泄漏时直接失败。
 - CodeMode：用 `compileFunction(async: true)` 包装用户代码（等价 async IIFE），前置 `"use strict";`；包装前缀占 3 行，语法/运行时栈把 `<codemode>:N` 回映射到用户行，并过滤 `<init>` / `<codemode-init>` / native 帧。
 - CodeMode 工具面：`tools` Proxy 只枚举已知名字；宿主按名路由并复核 JSON 参数大小、JSON 可序列化与结果大小。同步 handler 返回 `JsonNode`；async handler 通过 `ToolContext.resolve/reject` 从任意线程经 `EventLoop.post` 回投；Future adapter 处理已完成 Future，并为 pending Future 挂回调。

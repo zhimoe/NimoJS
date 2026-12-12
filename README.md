@@ -84,8 +84,9 @@ capped, tool calls are counted, and errors keep user-relative stack lines.
 
 - A `Runtime` is used by one thread at a time. `interrupt()` is safe from any
   thread; `EventLoop.post()` queues work for the owning thread. `RuntimePool`
-  coordinates reuse across threads under `--mm:orc` / `--mm:yrc` (`refc` cannot
-  move Nim refs between threads).
+  coordinates reuse across threads under `--mm:yrc`, the thread-safe cycle
+  collector (`refc` cannot move Nim refs between threads; ORC's cycle roots are
+  thread-local, so keep ORC runtimes on one thread).
 - Built-in prototypes are frozen by default. `disableDynamicCode` and
   `maxDynamicSource` gate `eval` / `new Function`; `memoryLimit`, `maxStackBytes`
   and `timeoutMs` bound each runtime.

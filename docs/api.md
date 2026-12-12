@@ -58,10 +58,13 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
 - A `Runtime` must be used by one thread at a time. `rt.interrupt(reason)` is
   safe from any thread; call `rt.clearInterrupt()` from the owning thread before
   reuse.
-- `RuntimePool.acquire` / `release` are lock-protected. Concurrent pool use is
-  supported under `--mm:orc` / `--mm:yrc`; `refc` cannot safely move a Nim ref
-  between threads, so the concurrent-pool test is skipped there. A runtime is
-  still never used by two threads simultaneously.
+- `RuntimePool.acquire` / `release` are lock-protected. Cross-thread pool use
+  requires `--mm:yrc`, the thread-safe cycle collector. `refc` cannot move a
+  Nim ref between threads. Under ORC the cycle-root list is a thread-local
+  (`threadvar`), so a cyclic `Runtime` registered on one thread and released on
+  another indexes the wrong roots list and crashes in `unregisterCycle`; a
+  minimal reproduction is recorded in `docs/architecture.md`. A runtime is
+  never used by two threads simultaneously either way.
 - `EventLoop.post(cb)` is thread-safe and queues a host callback for `tick` /
   `run` on the owning thread.
 - The C ABI locks its handle tables, so separate runtimes can be created and
@@ -99,7 +102,7 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
 | `rt.appendJSON(val): string` | Serialize a JS value to JSON text. |
 | `rt.fromJson(jn: JsonNode): JsValue` / `rt.toJson(val): JsonNode` | Convert between `std/json` and `JsValue`. |
 | `rt.unmarshal(val, T, opts = DecodeOptions()): T` | Decode a JS value directly into a Nim type `T`. |
-| `newRuntimePool(m, maxSize, opts, setupFn)` | Thread-safe pool of pre-loaded runtimes (`acquire` / `release`). |
+| `newRuntimePool(m, maxSize, opts, setupFn)` | Pool of pre-loaded runtimes (`acquire` / `release`). Cross-thread reuse requires `--mm:yrc`; `refc` cannot move Nim refs between threads, and ORC's cycle-root list is thread-local (see Threading Model). |
 
 ### Resource Controls & Errors
 | Proc / Type | Description |
