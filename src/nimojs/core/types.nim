@@ -137,16 +137,22 @@ proc trackLive*(rt: Runtime, v: pointer) =
 proc detachLiveValues*(rt: Runtime) =
   ## Frees every JsValue still referenced from Nim before the QuickJS context dies.
   ## Must only be called from `close()`, with the runtime not in use by another thread.
+  ##
+  ## Detach outside `liveLock`: clearing `v.rt` can trigger a yrc cycle collection,
+  ## and a collected JsValue's destructor acquires the same lock. Keep strong refs
+  ## so those values stay alive while their JSValue is released.
+  var values = newSeqOfCap[JsValue](max(1, rt.live.len))
   acquire(rt.liveLock)
   for p in rt.live:
-    let o = cast[ptr JsValueObj](p)
-    nqjs_free_value_rt(rt.qjsRt, o.raw)
-    o.raw = nqjs_undefined()
-    o.rt = nil
-    o.rtp = nil
+    values.add(cast[JsValue](p))
   rt.live.clear()
   rt.closed = true
   release(rt.liveLock)
+  for v in values:
+    nqjs_free_value_rt(rt.qjsRt, v.raw)
+    v.raw = nqjs_undefined()
+    v.rtp = nil
+    v.rt = nil
 
 proc track(rt: Runtime, v: JsValue): JsValue =
   rt.trackLive(cast[pointer](v))

@@ -38,7 +38,10 @@ proc nimHostDispatch(ctx: JSContext, thisVal: RawJSValue, argc: cint, argv: ptr 
     let msgStr = if e.errMessage.len > 0: e.errMessage else: e.msg
     let err = nqjs_new_error(ctx, msgStr.cstring)
     if e.errName.len > 0:
-      discard nqjs_set_prop_str(ctx, err, "name", toJsString(ctx, e.errName))
+      # Define our own `name`: a frozen Error.prototype.name is non-writable,
+      # so JS_SetPropertyStr would silently fail under the default lockdown.
+      discard nqjs_define_prop_str(ctx, err, "name", toJsString(ctx, e.errName),
+                                   JS_PROP_CONFIGURABLE or JS_PROP_WRITABLE)
     return JS_Throw(ctx, err)
   except CatchableError as e:
     let err = nqjs_new_error(ctx, e.msg.cstring)

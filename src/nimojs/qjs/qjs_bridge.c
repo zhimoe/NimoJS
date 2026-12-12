@@ -49,6 +49,11 @@ JSValue nqjs_get_prop_str(JSContext *ctx, JSValue this_obj, const char *prop) {
 int nqjs_set_prop_str(JSContext *ctx, JSValue this_obj, const char *prop, JSValue val) {
     return JS_SetPropertyStr(ctx, this_obj, prop, val);
 }
+/* Define an own property even when a frozen prototype has a non-writable
+ * data property with the same name (notably Error.prototype.name). */
+int nqjs_define_prop_str(JSContext *ctx, JSValue this_obj, const char *prop, JSValue val, int flags) {
+    return JS_DefinePropertyValueStr(ctx, this_obj, prop, val, flags);
+}
 int nqjs_set_prop_uint32(JSContext *ctx, JSValue this_obj, uint32_t idx, JSValue val) {
     return JS_SetPropertyUint32(ctx, this_obj, idx, val);
 }

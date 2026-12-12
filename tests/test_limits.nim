@@ -41,6 +41,18 @@ suite "resource limits":
       raised = true
     check raised
 
+  test "host error names survive frozen Error.prototype":
+    let rt = newRuntime()
+    defer: rt.close()
+    rt.setGlobal("boom", proc(r: Runtime, tv: JsValue, a: openArray[JsValue]): JsValue =
+      var e = newException(JsException, "nope")
+      e.errName = "RangeError"
+      e.errMessage = "nope"
+      raise e)
+    check rt.eval("""
+      try { boom(); "no"; } catch (e) { e.name + ":" + e.message; }
+    """).strVal == "RangeError:nope"
+
   test "presets set limits":
     check codeModeOptions().memoryLimit > 0
     check codeModeOptions().timeoutMs > 0

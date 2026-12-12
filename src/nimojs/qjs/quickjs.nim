@@ -69,6 +69,9 @@ const
   JS_DUMP_LEAKS* = 0x4000'u64
   JS_ABORT_ON_LEAKS* = 0x10C000'u64  ## enables leak dumps and aborts on leaks (testing)
 
+  JS_PROP_CONFIGURABLE* = 1.cint
+  JS_PROP_WRITABLE* = 2.cint
+
 # Runtime & Context lifecycle
 {.push header: "quickjs.h", cdecl.}
 proc JS_NewRuntime*(): JSRuntime {.importc.}
@@ -141,6 +144,7 @@ proc nqjs_free_value_rt*(rt: JSRuntime, v: RawJSValue) {.importc, cdecl.}
 
 proc nqjs_get_prop_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring): RawJSValue {.importc, cdecl.}
 proc nqjs_set_prop_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring, val: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_define_prop_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring, val: RawJSValue, flags: cint): cint {.importc, cdecl.}
 proc nqjs_set_prop_uint32*(ctx: JSContext, thisObj: RawJSValue, idx: uint32, val: RawJSValue): cint {.importc, cdecl.}
 proc nqjs_get_prop_uint32*(ctx: JSContext, thisObj: RawJSValue, idx: uint32): RawJSValue {.importc, cdecl.}
 proc nqjs_has_prop_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring): cint {.importc, cdecl.}

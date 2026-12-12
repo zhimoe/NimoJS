@@ -124,7 +124,8 @@ proc hasPending*(el: EventLoop): bool =
 proc tick*(el: EventLoop): bool =
   let r = el.rt
   if r.interruptFlag != nil and r.interruptFlag[] != 0:
-    raise newInterruptedError(if r.interruptReason.len > 0: r.interruptReason else: "interrupted")
+    let reason = r.getInterruptReason()
+    raise newInterruptedError(if reason.len > 0: reason else: "interrupted")
   result = false
   r.drainMicrotasks()
 
@@ -162,7 +163,8 @@ proc run*(el: EventLoop, timeoutMs: int64 = -1) =
   let startMs = monoMs()
   while el.hasPending():
     if el.rt.interruptFlag != nil and el.rt.interruptFlag[] != 0:
-      raise newInterruptedError(if el.rt.interruptReason.len > 0: el.rt.interruptReason else: "interrupted")
+      let reason = el.rt.getInterruptReason()
+      raise newInterruptedError(if reason.len > 0: reason else: "interrupted")
     if timeoutMs >= 0 and monoMs() - startMs >= timeoutMs:
       break
     if not el.tick():
