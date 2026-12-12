@@ -1,26 +1,39 @@
 ## C ABI FFI layer for calling NimoJS (QuickJS-NG core) from Python, C, Rust, Go, etc.
+##
+## Thread model: handle tables are guarded by `gLock`; a single Runtime is NOT thread-safe and
+## must be driven by one thread at a time. `nimojs_runtime_interrupt` / `_clear_interrupt` may be
+## called from any thread. The last error message is thread-local.
 
-import std/[tables, json]
+import std/[tables, json, locks]
 import ../../nimojs
 import ../webapi/webapi
 
 type
   NimoHandle* = int64
 
-const MaxFfiHandles = 4096
-
 var
-  gNextHandle: int64 = 1
-  gRuntimes: Table[int64, Runtime]
-  gInterruptPtrs: array[MaxFfiHandles, ptr cint]
-  gModules: Table[int64, Module]
-  gLastError: string = ""
-  gInitialized: bool = false
+  gLock: Lock
+  gNextHandle {.guard: gLock.}: int64 = 1
+  gRuntimes {.guard: gLock.}: Table[int64, Runtime]
+  gInterruptPtrs {.guard: gLock.}: Table[int64, ptr cint]
+  gModules {.guard: gLock.}: Table[int64, Module]
+  gInitialized {.guard: gLock.}: bool = false
+  gLastError {.threadvar.}: string
+
+initLock(gLock)
 
 proc NimMain() {.importc.}
 
 proc setErr(msg: string) =
   gLastError = msg
+
+proc getRt(h: NimoHandle): Runtime =
+  withLock gLock:
+    result = gRuntimes.getOrDefault(h, nil)
+
+proc getMod(h: NimoHandle): Module =
+  withLock gLock:
+    result = gModules.getOrDefault(h, nil)
 
 proc allocCStr(s: string): cstring =
   let p = cast[ptr UncheckedArray[char]](allocShared0(s.len + 1))
@@ -30,8 +43,12 @@ proc allocCStr(s: string): cstring =
   cast[cstring](p)
 
 proc nimojs_init*() {.exportc, dynlib.} =
-  if not gInitialized:
-    gInitialized = true
+  var first = false
+  withLock gLock:
+    if not gInitialized:
+      gInitialized = true
+      first = true
+  if first:
     NimMain()
 
 proc nimojs_free_string*(s: cstring) {.exportc, dynlib.} =
@@ -49,10 +66,11 @@ proc nimojs_runtime_new*(memoryLimitBytes: int64, mutableIntrinsics: cint, disab
       mutableIntrinsics: mutableIntrinsics != 0,
       disableDynamicCode: disableDynamicCode != 0
     ))
-    let id = gNextHandle
-    inc gNextHandle
-    gRuntimes[id] = rt
-    if id >= 0 and id < MaxFfiHandles:
+    var id: int64
+    withLock gLock:
+      id = gNextHandle
+      inc gNextHandle
+      gRuntimes[id] = rt
       gInterruptPtrs[id] = rt.interruptFlag
     return id
   except CatchableError as e:
@@ -61,45 +79,48 @@ proc nimojs_runtime_new*(memoryLimitBytes: int64, mutableIntrinsics: cint, disab
 
 proc nimojs_runtime_install_webapi*(rtHandle: NimoHandle): cint {.exportc, dynlib.} =
   gLastError = ""
-  if rtHandle notin gRuntimes:
+  let rt = getRt(rtHandle)
+  if rt == nil:
     setErr("invalid runtime handle")
     return 0
   try:
-    installWebApi(gRuntimes[rtHandle])
+    installWebApi(rt)
     return 1
   except CatchableError as e:
     setErr(e.msg)
     return 0
 
 proc nimojs_runtime_free*(rtHandle: NimoHandle) {.exportc, dynlib.} =
-  if rtHandle >= 0 and rtHandle < MaxFfiHandles:
-    gInterruptPtrs[rtHandle] = nil
-  if rtHandle in gRuntimes:
-    gRuntimes[rtHandle].close()
-    gRuntimes.del(rtHandle)
+  var rt: Runtime = nil
+  # Unpublish first so a concurrent interrupt can never touch a freed flag.
+  withLock gLock:
+    gInterruptPtrs.del(rtHandle)
+    if rtHandle in gRuntimes:
+      rt = gRuntimes[rtHandle]
+      gRuntimes.del(rtHandle)
+  if rt != nil:
+    rt.close()
 
 proc nimojs_runtime_interrupt*(rtHandle: NimoHandle, reason: cstring) {.exportc, dynlib.} =
-  ## Lock-free, allocation-free, safe to call from any foreign OS thread (e.g. Python threading.Thread).
-  if rtHandle >= 0 and rtHandle < MaxFfiHandles:
-    let p = gInterruptPtrs[rtHandle]
+  ## Safe to call from any foreign OS thread (e.g. Python threading.Thread).
+  withLock gLock:
+    let p = gInterruptPtrs.getOrDefault(rtHandle, nil)
     if p != nil:
       p[] = 1
 
 proc nimojs_runtime_clear_interrupt*(rtHandle: NimoHandle) {.exportc, dynlib.} =
-  if rtHandle >= 0 and rtHandle < MaxFfiHandles:
-    let p = gInterruptPtrs[rtHandle]
+  withLock gLock:
+    let p = gInterruptPtrs.getOrDefault(rtHandle, nil)
     if p != nil:
       p[] = 0
-  if rtHandle in gRuntimes:
-    gRuntimes[rtHandle].clearInterrupt()
 
 proc nimojs_runtime_eval_json*(rtHandle: NimoHandle, code: cstring, name: cstring): cstring {.exportc, dynlib.} =
   gLastError = ""
-  if rtHandle notin gRuntimes:
+  let rt = getRt(rtHandle)
+  if rt == nil:
     setErr("invalid runtime handle")
     return nil
   try:
-    let rt = gRuntimes[rtHandle]
     let fname = if name != nil and ($name).len > 0: $name else: "<eval>"
     let val = rt.eval($code, fname)
     return allocCStr(rt.appendJSON(val))
@@ -113,28 +134,32 @@ proc nimojs_compile*(name: cstring, source: cstring, isTypeScript: cint): NimoHa
     let m =
       if isTypeScript != 0: compileTS($name, $source)
       else: compile($name, $source)
-    let id = gNextHandle
-    inc gNextHandle
-    gModules[id] = m
+    var id: int64
+    withLock gLock:
+      id = gNextHandle
+      inc gNextHandle
+      gModules[id] = m
     return id
   except CatchableError as e:
     setErr(e.msg)
     return 0
 
 proc nimojs_module_free*(modHandle: NimoHandle) {.exportc, dynlib.} =
-  if modHandle in gModules:
+  withLock gLock:
     gModules.del(modHandle)
 
 proc nimojs_runtime_load*(rtHandle: NimoHandle, modHandle: NimoHandle): cint {.exportc, dynlib.} =
   gLastError = ""
-  if rtHandle notin gRuntimes:
+  let rt = getRt(rtHandle)
+  if rt == nil:
     setErr("invalid runtime handle")
     return 0
-  if modHandle notin gModules:
+  let md = getMod(modHandle)
+  if md == nil:
     setErr("invalid module handle")
     return 0
   try:
-    gRuntimes[rtHandle].load(gModules[modHandle])
+    rt.load(md)
     return 1
   except CatchableError as e:
     setErr(e.msg)
@@ -142,11 +167,11 @@ proc nimojs_runtime_load*(rtHandle: NimoHandle, modHandle: NimoHandle): cint {.e
 
 proc nimojs_runtime_call_json*(rtHandle: NimoHandle, exportName: cstring, argsJsonArray: cstring): cstring {.exportc, dynlib.} =
   gLastError = ""
-  if rtHandle notin gRuntimes:
+  let rt = getRt(rtHandle)
+  if rt == nil:
     setErr("invalid runtime handle")
     return nil
   try:
-    let rt = gRuntimes[rtHandle]
     let h = Hook(exportName: $exportName)
     var jsArgs: seq[JsValue] = @[]
     if argsJsonArray != nil and ($argsJsonArray).len > 0:
