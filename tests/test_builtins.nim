@@ -1,5 +1,6 @@
 import std/unittest
 import nimojs
+import nimojs/webapi/webapi
 
 suite "NimoJS ECMAScript Standard Library Builtins":
   test "Object, Array, String, Math, Symbol":
@@ -50,6 +51,7 @@ suite "NimoJS ECMAScript Standard Library Builtins":
 
   test "ArrayBuffer (resizable), TypedArrays, Float16Array, DataView, TextEncoder/Decoder":
     let rt = newRuntime()
+    installWebApi(rt)
     let r = rt.eval("""
       const ab = new ArrayBuffer(4, { maxByteLength: 16 });
       ab.resize(8);
@@ -64,8 +66,9 @@ suite "NimoJS ECMAScript Standard Library Builtins":
     """)
     check r.strVal == "8|true|hello niya|hello niya|1.5"
 
-  test "Date, Intl, Proxy, Reflect, structuredClone, atob/btoa":
+  test "Date, Proxy, Reflect, structuredClone, atob/btoa":
     let rt = newRuntime()
+    installWebApi(rt)
     let r = rt.eval("""
       const d = new Date("2026-12-12T08:30:00.000Z");
       const target = { a: 10 };

@@ -55,11 +55,11 @@ let pool = newRuntimePool(
   maxSize = 4,
   opts = Options(memoryLimit: 8 * 1024 * 1024, disableDynamicCode: true),
   setupFn = proc(rt: Runtime) =
-    let utilsObj = newJsObject(rt.realm())
-    rt.realm().defineMethod(utilsObj, "env", 1, proc(r: Realm, tv: JsValue, a: openArray[JsValue]): JsValue =
-      if jsToString(r, arg(a, 0)) == "API_KEY": jsStr("sk-demo-123") else: jsStr("")
+    let utilsObj = newJsObject(rt)
+    utilsObj.defineMethod("env", 1, proc(r: Runtime, tv: JsValue, a: openArray[JsValue]): JsValue =
+      if arg(a, 0, r).strVal == "API_KEY": jsStr(r, "sk-demo-123") else: jsStr(r, "")
     )
-    rt.setGlobal("utils", jsObj(utilsObj))
+    rt.setGlobal("utils", utilsObj)
 )
 
 # 1. Normal plugin invocation

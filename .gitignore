@@ -3,6 +3,7 @@ examples/basic_eval
 examples/ts_plugin_pool
 examples/modules_and_node_fs
 examples/webapi_and_eventloop
+examples/pi_plugin_demo
 libnimojs.dylib
 libnimojs.so
 nimojs.dll

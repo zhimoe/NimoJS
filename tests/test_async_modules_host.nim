@@ -83,11 +83,11 @@ suite "NimoJS Async, Generators, ES Modules & Host Embedding":
     """)
     let hook = pluginMod.hook("handlers", "build")
     let pool = newRuntimePool(pluginMod, maxSize = 4, setupFn = proc(rt: Runtime) =
-      let utilsObj = newJsObject(rt.realm())
-      rt.realm().defineMethod(utilsObj, "env", 1, proc(r: Realm, tv: JsValue, a: openArray[JsValue]): JsValue =
-        if jsToString(r, arg(a, 0)) == "KEY": jsStr("secret-123") else: jsStr("")
+      let utilsObj = newJsObject(rt)
+      utilsObj.defineMethod("env", 1, proc(r: Runtime, tv: JsValue, a: openArray[JsValue]): JsValue =
+        if arg(a, 0, r).strVal == "KEY": jsStr(r, "secret-123") else: jsStr(r, "")
       )
-      rt.setGlobal("utils", jsObj(utilsObj))
+      rt.setGlobal("utils", utilsObj)
     )
     let rt = pool.acquire()
     defer: pool.release(rt)
@@ -113,9 +113,9 @@ suite "NimoJS Async, Generators, ES Modules & Host Embedding":
     check rt.eval("1 + 1").numVal == 2.0
 
   test "MemoryLimit, DisableDynamicCode, Frozen vs MutableIntrinsics":
-    let rtMem = newRuntime(Options(memoryLimit: 64 * 1024))
+    let rtMem = newRuntime(Options(memoryLimit: 256 * 1024))
     expect MemoryLimitError:
-      discard rtMem.eval("let s = 'x'.repeat(200000); s.length;")
+      discard rtMem.eval("let arr = []; for (let i = 0; i < 100000; i++) arr.push('x'.repeat(100));")
 
     let rtNoEval = newRuntime(Options(disableDynamicCode: true))
     expect JsException:
@@ -151,7 +151,7 @@ suite "NimoJS Async, Generators, ES Modules & Host Embedding":
     # compileFunctionTS
     let fnScript = compileFunctionTS("dyn.ts", "a: number, b: number = 5", "return a + b;")
     let fnVal = rt.runScript(fnScript)
-    check rt.callFunction(fnVal, jsUndef(), jsInt(10)).numVal == 15.0
+    check rt.callFunction(fnVal, jsUndef(rt), jsInt(rt, 10)).numVal == 15.0
 
     # PromiseRejectionTracker
     var rejectedCount = 0
@@ -224,7 +224,7 @@ suite "NimoJS Async, Generators, ES Modules & Host Embedding":
     let rt2 = newRuntime()
     let fnFromRt2 = rt2.eval("() => 42")
     expect ForeignObjectError:
-      discard rt.callFunction(fnFromRt2, jsUndef())
+      discard rt.callFunction(fnFromRt2, jsUndef(rt))
 
     check rt.stats().calls > 0
-    check rt.stats().instructions > 0
+    check rt.stats().allocBytes > 0

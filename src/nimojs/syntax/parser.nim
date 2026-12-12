@@ -27,6 +27,8 @@ type
     inSwitch*: int
     strict*: bool
     checkCount*: int
+    erasedSpans*: seq[tuple[s, e: int]]
+    lastEndOff*: int
 
 proc checkStop(p: var Parser) =
   if p.opts.stop != nil:
@@ -52,6 +54,7 @@ proc syntaxErrAt(p: Parser, pos: SourcePos, msg: string): ref SyntaxError =
 
 proc advance(p: var Parser): Token {.discardable.} =
   result = p.cur
+  p.lastEndOff = result.endPos.offset
   if p.hasPeek:
     p.cur = p.peekBuf
     p.hasPeek = false
@@ -70,13 +73,17 @@ type
     cur: Token
     peekBuf: Token
     hasPeek: bool
+    erasedLen: int
+    lastEndOff: int
 
 proc save(p: Parser): ParserCheckpoint =
   ParserCheckpoint(
     lexerState: p.lexer.saveState(),
     cur: p.cur,
     peekBuf: p.peekBuf,
-    hasPeek: p.hasPeek
+    hasPeek: p.hasPeek,
+    erasedLen: p.erasedSpans.len,
+    lastEndOff: p.lastEndOff
   )
 
 proc restore(p: var Parser, cp: ParserCheckpoint) =
@@ -84,6 +91,12 @@ proc restore(p: var Parser, cp: ParserCheckpoint) =
   p.cur = cp.cur
   p.peekBuf = cp.peekBuf
   p.hasPeek = cp.hasPeek
+  p.erasedSpans.setLen(cp.erasedLen)
+  p.lastEndOff = cp.lastEndOff
+
+proc eraseSpan(p: var Parser, startOff, endOff: int) {.inline.} =
+  if p.opts.typeScript and endOff > startOff:
+    p.erasedSpans.add((startOff, endOff))
 
 proc expect(p: var Parser, kind: TokenKind): Token {.discardable.} =
   if p.cur.kind != kind:
@@ -220,16 +233,20 @@ proc skipTsAngleBalanced(p: var Parser) =
 
 proc skipTsTypeParams(p: var Parser) =
   if p.opts.typeScript and p.cur.kind == tkLt:
+    let s = p.cur.pos.offset
     p.skipTsAngleBalanced()
+    p.eraseSpan(s, p.lastEndOff)
 
 proc trySkipTsTypeArgs(p: var Parser): bool =
   ## Speculatively tries to skip `<Type, ...>` if followed by `(`, `` ` ``, or `(`.
   if not p.opts.typeScript or p.cur.kind != tkLt:
     return false
   let cp = p.save()
+  let s = p.cur.pos.offset
   try:
     p.skipTsAngleBalanced()
     if p.cur.kind in {tkLParen, tkTemplateNoSub, tkTemplateHead, tkQuestionDot}:
+      p.eraseSpan(s, p.lastEndOff)
       return true
   except SyntaxError:
     discard
@@ -353,8 +370,10 @@ proc skipTsType(p: var Parser, stopAtGt = false) =
 
 proc skipTsTypeAnnotation(p: var Parser) =
   if p.opts.typeScript and p.cur.kind == tkColon:
+    let s = p.cur.pos.offset
     discard p.advance()
     p.skipTsType()
+    p.eraseSpan(s, p.lastEndOff)
 
 # ---------------------------------------------------------------------------
 # Property name & binding patterns
@@ -502,12 +521,15 @@ proc parseFunctionParams(p: var Parser, isConstructor = false): seq[Node] =
     p.checkStop()
     # TypeScript `this: Type` fake parameter
     if first and p.opts.typeScript and p.cur.kind == tkThis:
+      let s = p.cur.pos.offset
       discard p.advance()
       p.skipTsTypeAnnotation()
       first = false
-      if not p.match(tkComma):
-        break
-      continue
+      if p.match(tkComma):
+        p.eraseSpan(s, p.lastEndOff)
+        continue
+      p.eraseSpan(s, p.lastEndOff)
+      break
     first = false
 
     # TypeScript constructor parameter properties are forbidden in CompileTS
@@ -523,14 +545,16 @@ proc parseFunctionParams(p: var Parser, isConstructor = false): seq[Node] =
       let rest = newNode(nkRestElement, rpos)
       rest.left = p.parseBindingPattern()
       if p.opts.typeScript:
-        discard p.match(tkQuestion)
+        if p.cur.kind == tkQuestion:
+          let qs = p.cur.pos.offset; discard p.advance(); p.eraseSpan(qs, p.lastEndOff)
         p.skipTsTypeAnnotation()
       result.add(rest)
       break
 
     var pat = p.parseBindingPattern()
     if p.opts.typeScript:
-      discard p.match(tkQuestion)
+      if p.cur.kind == tkQuestion:
+        let qs = p.cur.pos.offset; discard p.advance(); p.eraseSpan(qs, p.lastEndOff)
       p.skipTsTypeAnnotation()
     if p.cur.kind == tkAssign:
       let ap = newNode(nkAssignPattern, pat.pos)
@@ -597,6 +621,7 @@ proc parseFunction(p: var Parser, isDecl: bool, isAsync = false, startPos = Sour
   # TypeScript function overload signature (no body, ends with `;` or newline)
   if p.opts.typeScript and isDecl and p.cur.kind != tkLBrace:
     p.consumeSemicolon()
+    p.eraseSpan(pos.offset, p.lastEndOff)
     return newNode(nkEmptyStmt, pos)
   let body = p.parseFunctionBody(isAsync, isGen)
   result = newNode(if isDecl: nkFuncDecl else: nkFuncExpr, pos)
@@ -634,10 +659,13 @@ proc parseClass(p: var Parser, isDecl: bool): Node =
     discard p.trySkipTsTypeArgs()
 
   # TypeScript `implements A, B`
-  if p.opts.typeScript and p.matchContextual("implements"):
+  if p.opts.typeScript and p.isContextual("implements"):
+    let s = p.cur.pos.offset
+    discard p.advance()
     p.skipTsType()
     while p.match(tkComma):
       p.skipTsType()
+    p.eraseSpan(s, p.lastEndOff)
 
   p.expect(tkLBrace)
   let savedStrict = p.strict
@@ -665,7 +693,9 @@ proc parseClass(p: var Parser, isDecl: bool): Node =
            p.peekToken().kind notin {tkLParen, tkAssign, tkSemicolon, tkColon, tkRBrace}:
         if p.cur.val == "declare": isDeclareMember = true
         if p.cur.val == "abstract": isAbstractMember = true
+        let ms = p.cur.pos.offset
         discard p.advance()
+        p.eraseSpan(ms, p.lastEndOff)
       else:
         break
 
@@ -683,6 +713,7 @@ proc parseClass(p: var Parser, isDecl: bool): Node =
       if p.cur.kind == tkColon:
         p.skipTsTypeAnnotation()
         p.consumeSemicolon()
+        p.eraseSpan(mpos.offset, p.lastEndOff)
         continue
       p.restore(cp)
 
@@ -710,8 +741,10 @@ proc parseClass(p: var Parser, isDecl: bool): Node =
 
     # Optional `?` or definite `!` in TS
     if p.opts.typeScript:
-      discard p.match(tkQuestion)
-      discard p.match(tkBang)
+      if p.cur.kind == tkQuestion:
+        let qs = p.cur.pos.offset; discard p.advance(); p.eraseSpan(qs, p.lastEndOff)
+      if p.cur.kind == tkBang:
+        let bs = p.cur.pos.offset; discard p.advance(); p.eraseSpan(bs, p.lastEndOff)
 
     # Check if method or field
     let hasGeneric = p.opts.typeScript and p.cur.kind == tkLt
@@ -725,6 +758,7 @@ proc parseClass(p: var Parser, isDecl: bool): Node =
       if p.opts.typeScript and p.cur.kind != tkLBrace:
         # Abstract or overload method signature
         p.consumeSemicolon()
+        p.eraseSpan(mpos.offset, p.lastEndOff)
         continue
       let body = p.parseFunctionBody(isAsync, isGen)
       let m = newNode(nkMethodDef, mpos)
@@ -744,7 +778,9 @@ proc parseClass(p: var Parser, isDecl: bool): Node =
       if p.match(tkAssign):
         initExpr = p.parseAssignExpr()
       p.consumeSemicolon()
-      if not isDeclareMember and not isAbstractMember:
+      if isDeclareMember or isAbstractMember:
+        p.eraseSpan(mpos.offset, p.lastEndOff)
+      else:
         let f = newNode(nkFieldDef, mpos)
         f.left = key
         f.isComputed = computed
@@ -1184,7 +1220,9 @@ proc parseMemberAndCall(p: var Parser, allowCall: bool): Node =
       expr = t
     elif p.opts.typeScript and p.cur.kind == tkBang and not p.cur.lineBefore:
       # Non-null assertion `x!`
+      let bs = p.cur.pos.offset
       discard p.advance()
+      p.eraseSpan(bs, p.lastEndOff)
     else:
       break
 
@@ -1263,11 +1301,13 @@ proc parseBinaryExpr(p: var Parser, minPrec: int, allowIn: bool): Node =
     # TypeScript `x as Type` / `x satisfies Type`
     if p.opts.typeScript and not p.cur.lineBefore and
        (p.isContextual("as") or p.isContextual("satisfies")):
+      let s = p.cur.pos.offset
       discard p.advance()
       if p.cur.kind == tkConst:
         discard p.advance()
       else:
         p.skipTsType()
+      p.eraseSpan(s, p.lastEndOff)
       continue
 
     let prec = binaryPrec(p.cur.kind, allowIn)
@@ -1418,7 +1458,8 @@ proc parseVarDecl(p: var Parser, varKind: VarKind, allowIn = true, consumeSemi =
     let dpos = p.cur.pos
     let id = p.parseBindingPattern()
     if p.opts.typeScript:
-      discard p.match(tkBang) # definite assignment `let x!: number`
+      if p.cur.kind == tkBang:
+        let bs = p.cur.pos.offset; discard p.advance(); p.eraseSpan(bs, p.lastEndOff)
       p.skipTsTypeAnnotation()
     var initExpr: Node = nil
     if p.match(tkAssign):
@@ -1667,7 +1708,11 @@ proc parseImportDecl(p: var Parser): Node =
       var localName = importedName
       if p.matchContextual("as"):
         localName = p.parseBindingIdent().name
-      if not specIsType:
+      if specIsType:
+        if p.cur.kind == tkComma: discard p.advance()
+        p.eraseSpan(spos.offset, p.lastEndOff)
+        continue
+      else:
         let sp = newNode(nkImportSpec, spos)
         sp.importKind = iskNamed
         sp.raw = importedName
@@ -1685,6 +1730,7 @@ proc parseImportDecl(p: var Parser): Node =
   p.consumeSemicolon()
 
   if isTypeOnly or (p.opts.typeScript and hadSpecClause and result.specifiers.len == 0):
+    p.eraseSpan(pos.offset, p.lastEndOff)
     return newNode(nkEmptyStmt, pos)
 
 proc parseExportDecl(p: var Parser): Node =
@@ -1705,6 +1751,7 @@ proc parseExportDecl(p: var Parser): Node =
         if p.matchContextual("from"):
           discard p.expect(tkString)
         p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
       elif p.cur.kind == tkStar:
         discard p.advance()
@@ -1713,6 +1760,7 @@ proc parseExportDecl(p: var Parser): Node =
         if p.matchContextual("from"):
           discard p.expect(tkString)
         p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
       else:
         # `export type Foo = ...`
@@ -1721,14 +1769,17 @@ proc parseExportDecl(p: var Parser): Node =
         if p.match(tkAssign):
           p.skipTsType()
         p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
 
   # TypeScript `export interface ...` / `export declare ...`
   if p.opts.typeScript and p.isContextual("interface"):
     discard p.parseStatement()
+    p.eraseSpan(pos.offset, p.lastEndOff)
     return newNode(nkEmptyStmt, pos)
   if p.opts.typeScript and p.isContextual("declare"):
     discard p.parseStatement()
+    p.eraseSpan(pos.offset, p.lastEndOff)
     return newNode(nkEmptyStmt, pos)
 
   # `export default ...`
@@ -1792,7 +1843,11 @@ proc parseExportDecl(p: var Parser): Node =
           exportedName = p.advance().val
         else:
           raise p.syntaxErr("Expected exported name after 'as'")
-      if not specIsType:
+      if specIsType:
+        if p.cur.kind == tkComma: discard p.advance()
+        p.eraseSpan(spos.offset, p.lastEndOff)
+        continue
+      else:
         let sp = newNode(nkExportSpec, spos)
         sp.raw = localName
         sp.name = exportedName
@@ -1805,6 +1860,9 @@ proc parseExportDecl(p: var Parser): Node =
         raise p.syntaxErr("Expected module specifier string")
       result.source = p.advance().val
     p.consumeSemicolon()
+    if p.opts.typeScript and result.specifiers.len == 0:
+      p.eraseSpan(pos.offset, p.lastEndOff)
+      return newNode(nkEmptyStmt, pos)
     return result
 
   # `export var/let/const/function/class ...`
@@ -1837,6 +1895,7 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
         while p.match(tkComma):
           p.skipTsType()
       p.skipBalanced(tkLBrace, tkRBrace)
+      p.eraseSpan(pos.offset, p.lastEndOff)
       return newNode(nkEmptyStmt, pos)
     if p.isContextual("type") and not p.peekToken().lineBefore and p.peekToken().kind == tkIdent:
       let cp = p.save()
@@ -1846,6 +1905,7 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
       if p.match(tkAssign):
         p.skipTsType()
         p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
       p.restore(cp)
     if p.isContextual("declare") and not p.peekToken().lineBefore and
@@ -1858,6 +1918,7 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
           p.skipTsTypeAnnotation()
           if not p.match(tkComma): break
         p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
       elif p.cur.kind == tkFunction:
         discard p.advance()
@@ -1866,6 +1927,7 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
         discard p.parseFunctionParams()
         p.skipTsTypeAnnotation()
         p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
       elif p.cur.kind == tkClass:
         discard p.advance()
@@ -1876,9 +1938,12 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
           p.skipTsType()
           while p.match(tkComma): p.skipTsType()
         p.skipBalanced(tkLBrace, tkRBrace)
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
       elif p.isContextual("type") or p.isContextual("interface"):
-        return p.parseStatement(allowDecl)
+        let r = p.parseStatement(allowDecl)
+        p.eraseSpan(pos.offset, p.lastEndOff)
+        return r
       elif p.isContextual("module") or p.isContextual("namespace") or p.isContextual("global"):
         discard p.advance()
         while p.cur.kind notin {tkLBrace, tkSemicolon, tkEof}:
@@ -1887,9 +1952,12 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
           p.skipBalanced(tkLBrace, tkRBrace)
         else:
           p.consumeSemicolon()
+        p.eraseSpan(pos.offset, p.lastEndOff)
         return newNode(nkEmptyStmt, pos)
     if p.isContextual("abstract") and not p.peekToken().lineBefore and p.peekToken().kind == tkClass:
+      let s = p.cur.pos.offset
       discard p.advance()
+      p.eraseSpan(s, p.lastEndOff)
       return p.parseClass(isDecl = true)
 
   case p.cur.kind
@@ -2012,12 +2080,12 @@ proc parseStatement(p: var Parser, allowDecl = true): Node =
     result = newNode(nkExprStmt, pos)
     result.left = expr
 
-proc parseProgram*(file, src: string, opts = ParseOptions()): Node =
+proc parseProgramWithSpans*(file, src: string, opts = ParseOptions()): tuple[prog: Node, erased: seq[tuple[s, e: int]]] =
   var p = initParser(file, src, opts)
-  result = newNode(nkProgram, SourcePos(offset: 0, line: 1, col: 1))
-  result.fileName = file
-  result.sourceText = src
-  result.isModule = opts.isModule
+  let prog = newNode(nkProgram, SourcePos(offset: 0, line: 1, col: 1))
+  prog.fileName = file
+  prog.sourceText = src
+  prog.isModule = opts.isModule
   var checkingDirectives = not opts.isModule
   while p.cur.kind != tkEof:
     p.checkStop()
@@ -2026,11 +2094,15 @@ proc parseProgram*(file, src: string, opts = ParseOptions()): Node =
       if stmt.kind == nkExprStmt and stmt.left != nil and stmt.left.kind == nkStringLit:
         if stmt.left.name == "use strict" and not stmt.left.boolVal:
           p.strict = true
-          result.isStrict = true
+          prog.isStrict = true
       else:
         checkingDirectives = false
-    result.stmts.add(stmt)
-  result.isStrict = p.strict
+    prog.stmts.add(stmt)
+  prog.isStrict = p.strict
+  (prog, p.erasedSpans)
+
+proc parseProgram*(file, src: string, opts = ParseOptions()): Node =
+  parseProgramWithSpans(file, src, opts).prog
 
 proc parseScript*(file, src: string, opts = ParseOptions()): Node =
   var o = opts

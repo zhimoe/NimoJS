@@ -216,7 +216,7 @@ suite "NimoJS EventLoop, WebAPI & Sandboxed Node Modules":
     """)
 
     el.post(proc() =
-      resolveHost(jsStr("hello-nimo"))
+      resolveHost(jsStr(rt, "hello-nimo"))
     )
     el.run(timeoutMs = 2000)
     check rt.eval("globalThis.asyncOut").strVal == "HELLO-NIMO"

@@ -11,9 +11,9 @@ let sum = rt.eval("Array.from({ length: 10 }, (_, i) => i + 1).reduce((a, b) => 
 echo "Sum 1..10 = ", sum.numVal
 
 # 2. Expose a native Nim function as a JS global
-rt.setGlobal("nimGreet", proc(r: Realm, thisVal: JsValue, args: openArray[JsValue]): JsValue =
-  let name = jsToString(r, arg(args, 0))
-  jsStr("Hello from Nim, " & name & "!")
+rt.setGlobal("nimGreet", proc(r: Runtime, thisVal: JsValue, args: openArray[JsValue]): JsValue =
+  let name = arg(args, 0, r).strVal
+  jsStr(r, "Hello from Nim, " & name & "!")
 , length = 1)
 
 echo rt.eval("nimGreet('NimoJS')").strVal
