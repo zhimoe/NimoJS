@@ -16,6 +16,7 @@ task test_refc, "Run the full NimoJS test suite under refc (Nim's default)":
   exec "nim c -r --mm:refc tests/test_all.nim"
 
 task test_leaks, "Assert no QuickJS object/string/atom/memory leaks (ENABLE_DUMPS)":
+  exec "nim c -r -d:nimojsDumpLeaks --mm:yrc tests/check_leaks.nim"
   exec "nim c -r -d:nimojsDumpLeaks --mm:orc tests/check_leaks.nim"
 
 task build_lib, "Build C ABI shared library (libnimojs.dylib / .so / .dll) for Python/C/FFI":
