@@ -79,11 +79,11 @@ flowchart TB
 ## 4. 待修复清单（Need Fix）
 
 ### P0 安全与正确性
-- [ ] 无内置超时：只有 `interruptFlag`。在 C 回调加 monotonic deadline，`Options.timeoutMs`，每次 `eval/call` 自动设置与清除。
+- [x] 无内置超时：只有 `interruptFlag`。在 C 回调加 monotonic deadline，`Options.timeoutMs`，每次 `eval/call` 自动设置与清除。
 - [ ] `RuntimePool.release` 不区分脏实例：超时/OOM/异常的 runtime 应销毁，并加内存高水位检查。
-- [ ] 未调用 `JS_SetCanBlock(false)`，`Atomics.wait` 可阻塞宿主。
-- [ ] 栈上限硬编码 1 MiB：加 `Options.maxStackBytes`。
-- [ ] `memoryLimit` 默认 0（不限）：给不可信场景提供保守默认或预设。
+- [x] 未调用 `JS_SetCanBlock(false)`，`Atomics.wait` 可阻塞宿主。
+- [x] 栈上限硬编码 1 MiB：加 `Options.maxStackBytes`。
+- [x] `memoryLimit` 默认 0（不限）：给不可信场景提供保守默认或预设（已加 `codeModeOptions()` / `pluginOptions()`）。
 - [ ] `capi.nim` 的 `gRuntimes/gModules/gNextHandle` 无锁，多线程有数据竞争。
 - [ ] `console` 无条数/字节上限。
 - [ ] `JsValue`（ref）在 `Runtime.close()` 后或跨线程被释放有 use-after-free 风险，需集中追踪/失效化并加压力测试。

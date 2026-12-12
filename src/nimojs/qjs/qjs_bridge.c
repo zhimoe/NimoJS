@@ -150,15 +150,64 @@ JSValue nqjs_new_host_func(JSContext *ctx, const char *name, int length, int64_t
     return fn;
 }
 
-/* Interrupt handler reading a volatile int flag (100% safe across foreign threads) */
+/* Interrupt state shared with foreign threads. `flag` MUST stay the first member:
+ * Nim code treats a NimoLimits* as `ptr cint` to the manual-interrupt flag. */
+typedef struct {
+    volatile int flag;          /* manual interrupt (any thread) */
+    volatile int expired;       /* set by the handler when the deadline passes */
+    volatile int64_t deadline_ms; /* monotonic deadline; 0 = none */
+} NimoLimits;
+
+#if defined(_WIN32)
+#include <windows.h>
+static int64_t nqjs_now_ms(void) { return (int64_t)GetTickCount64(); }
+#else
+#include <time.h>
+static int64_t nqjs_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+#endif
+
 static int nqjs_interrupt_cb(JSContext *ctx, void *opaque) {
     (void)ctx;
-    volatile int *flag = (volatile int *)opaque;
-    return (flag && *flag != 0) ? 1 : 0;
+    NimoLimits *l = (NimoLimits *)opaque;
+    if (!l) return 0;
+    if (l->flag != 0) return 1;
+    if (l->deadline_ms != 0 && nqjs_now_ms() >= l->deadline_ms) {
+        l->expired = 1;
+        return 1;
+    }
+    return 0;
 }
 
-void nqjs_install_interrupt_flag(JSRuntime *rt, volatile int *flag) {
-    JS_SetInterruptHandler(rt, nqjs_interrupt_cb, (void *)flag);
+int *nqjs_new_limits(void) { return (int *)calloc(1, sizeof(NimoLimits)); }
+void nqjs_free_limits(int *l) { free(l); }
+
+void nqjs_install_interrupt_flag(JSRuntime *rt, int *limits) {
+    JS_SetInterruptHandler(rt, nqjs_interrupt_cb, (void *)limits);
+}
+
+/* Sets an absolute deadline `timeout_ms` from now (0 clears). Returns the previous
+ * absolute deadline so nested calls can restore it. */
+int64_t nqjs_push_deadline(int *limits, int64_t timeout_ms) {
+    NimoLimits *l = (NimoLimits *)limits;
+    int64_t prev = l->deadline_ms;
+    if (timeout_ms > 0) {
+        int64_t d = nqjs_now_ms() + timeout_ms;
+        if (prev == 0 || d < prev) l->deadline_ms = d;
+    }
+    return prev;
+}
+void nqjs_restore_deadline(int *limits, int64_t prev) {
+    ((NimoLimits *)limits)->deadline_ms = prev;
+}
+int nqjs_take_expired(int *limits) {
+    NimoLimits *l = (NimoLimits *)limits;
+    int e = l->expired;
+    l->expired = 0;
+    return e;
 }
 
 /* Module evaluation & namespace helpers */

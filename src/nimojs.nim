@@ -66,6 +66,8 @@ type
     maxDynamicSource*: int
     disableDynamicCode*: bool
     memoryLimit*: int64
+    maxStackBytes*: int      ## 0 = default (1 MiB)
+    timeoutMs*: int64        ## per eval/call wall-clock limit; 0 = none
 
   Module* = ref object
     nameStr*: string
@@ -241,6 +243,8 @@ proc checkException*(rt: Runtime, val: RawJSValue) =
     errMsg = toNimString(ctx, exc)
 
   # Map interrupt & memory limit errors
+  if rt.interruptFlag != nil and nqjs_take_expired(rt.interruptFlag) != 0:
+    raise newInterruptedError("timeout", errStack)
   if rt.interruptFlag != nil and rt.interruptFlag[] != 0:
     let reason = if rt.interruptReason.len > 0: rt.interruptReason else: "interrupted"
     raise newInterruptedError(reason, errStack)
@@ -515,8 +519,17 @@ proc close*(rt: Runtime) =
     JS_FreeRuntime(rt.qjsRt)
     rt.qjsRt = nil
   if rt.interruptFlag != nil:
-    deallocShared(rt.interruptFlag)
+    nqjs_free_limits(rt.interruptFlag)
     rt.interruptFlag = nil
+
+proc codeModeOptions*(): Options =
+  ## Strict defaults for untrusted, LLM-generated code (one-shot runtimes).
+  Options(memoryLimit: 32 * 1024 * 1024, maxStackBytes: 512 * 1024, timeoutMs: 5000,
+          disableDynamicCode: true)
+
+proc pluginOptions*(): Options =
+  ## Defaults for installed (semi-trusted) plugins: intrinsics frozen, bounded hooks.
+  Options(memoryLimit: 64 * 1024 * 1024, timeoutMs: 2000)
 
 proc newRuntime*(opts = Options()): Runtime =
   if not gDispatchInstalled.exchange(true, moRelaxed):
@@ -525,7 +538,8 @@ proc newRuntime*(opts = Options()): Runtime =
   let qrt = JS_NewRuntime()
   if qrt == nil:
     raise newException(InternalError, "nimojs: failed to allocate QuickJS-NG runtime")
-  JS_SetMaxStackSize(qrt, 1024 * 1024)
+  JS_SetMaxStackSize(qrt, csize_t(if opts.maxStackBytes > 0: opts.maxStackBytes else: 1024 * 1024))
+  JS_SetCanBlock(qrt, false)
   if opts.memoryLimit > 0:
     JS_SetMemoryLimit(qrt, csize_t(opts.memoryLimit))
 
@@ -534,7 +548,7 @@ proc newRuntime*(opts = Options()): Runtime =
     JS_FreeRuntime(qrt)
     raise newException(InternalError, "nimojs: failed to allocate QuickJS-NG context")
 
-  let flagPtr = cast[ptr cint](allocShared0(sizeof(cint)))
+  let flagPtr = nqjs_new_limits()
   nqjs_install_interrupt_flag(qrt, flagPtr)
 
   result = Runtime(
@@ -683,12 +697,23 @@ proc setGlobal*(rt: Runtime, name: string, jn: JsonNode) =
 # Execution: Eval, RunScript, Load, Call, CallFunction, Export
 # ---------------------------------------------------------------------------
 
+template withDeadline(rt: Runtime, body: untyped) =
+  ## Applies Options.timeoutMs to the enclosed call; nested calls keep the tighter deadline.
+  let prevDeadline = if rt.interruptFlag != nil: nqjs_push_deadline(rt.interruptFlag, rt.opts.timeoutMs) else: 0'i64
+  try:
+    body
+  finally:
+    if rt.interruptFlag != nil:
+      nqjs_restore_deadline(rt.interruptFlag, prevDeadline)
+      if prevDeadline == 0: discard nqjs_take_expired(rt.interruptFlag)
+
 proc eval*(rt: Runtime, source: string, name = "<eval>"): JsValue =
   inc rt.statsObj.calls
-  let v = JS_Eval(rt.qjsCtx, source.cstring, csize_t(source.len), name.cstring, JS_EVAL_TYPE_GLOBAL)
-  rt.checkException(v)
-  result = wrapOwned(rt, v)
-  rt.drainMicrotasks()
+  withDeadline(rt):
+    let v = JS_Eval(rt.qjsCtx, source.cstring, csize_t(source.len), name.cstring, JS_EVAL_TYPE_GLOBAL)
+    rt.checkException(v)
+    result = wrapOwned(rt, v)
+    rt.drainMicrotasks()
 
 proc runScript*(rt: Runtime, s: Script): JsValue =
   if s == nil:
@@ -722,10 +747,12 @@ proc load*(rt: Runtime, m: Module) =
       rt.opts.importer.initMeta(rt, m.nameStr, wrapDup(rt, meta))
   nqjs_free_value(rt.qjsCtx, meta)
 
-  let evalRes = JS_EvalFunction(rt.qjsCtx, funcVal)
-  rt.checkException(evalRes)
-  let evalWrapped = wrapOwned(rt, evalRes)
-  rt.drainMicrotasks()
+  var evalWrapped: JsValue
+  withDeadline(rt):
+    let evalRes = JS_EvalFunction(rt.qjsCtx, funcVal)
+    rt.checkException(evalRes)
+    evalWrapped = wrapOwned(rt, evalRes)
+    rt.drainMicrotasks()
 
   # Check top-level await promise result if module evaluated asynchronously
   if evalWrapped.isPromise():
@@ -758,10 +785,11 @@ proc callFunction*(rt: Runtime, fnVal: JsValue, thisVal: JsValue, args: varargs[
     rawArgs[i] = if a == nil: nqjs_undefined() else: a.raw
   let tv = if thisVal == nil: nqjs_undefined() else: thisVal.raw
   let argvPtr = if rawArgs.len > 0: addr rawArgs[0] else: nil
-  let res = JS_Call(rt.qjsCtx, fnVal.raw, tv, cint(rawArgs.len), argvPtr)
-  rt.checkException(res)
-  result = wrapOwned(rt, res)
-  rt.drainMicrotasks()
+  withDeadline(rt):
+    let res = JS_Call(rt.qjsCtx, fnVal.raw, tv, cint(rawArgs.len), argvPtr)
+    rt.checkException(res)
+    result = wrapOwned(rt, res)
+    rt.drainMicrotasks()
 
 proc resolveHook(rt: Runtime, h: Hook): tuple[found: bool, thisVal: JsValue, fnVal: JsValue] =
   if rt.modNamespace == nil: return (false, nil, nil)

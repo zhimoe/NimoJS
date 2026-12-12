@@ -11,3 +11,4 @@ nimojs.dll
 nimcache/
 __pycache__/
 *.pyc
+tests/test_limits

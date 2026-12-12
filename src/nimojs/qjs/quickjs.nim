@@ -53,6 +53,7 @@ proc JS_FreeRuntime*(rt: JSRuntime) {.importc.}
 proc JS_SetMemoryLimit*(rt: JSRuntime, limit: csize_t) {.importc.}
 proc JS_SetMaxStackSize*(rt: JSRuntime, stackSize: csize_t) {.importc.}
 proc JS_RunGC*(rt: JSRuntime) {.importc.}
+proc JS_SetCanBlock*(rt: JSRuntime, canBlock: bool) {.importc.}
 proc JS_NewContext*(rt: JSRuntime): JSContext {.importc.}
 proc JS_FreeContext*(ctx: JSContext) {.importc.}
 proc JS_GetRuntime*(ctx: JSContext): JSRuntime {.importc.}
@@ -141,7 +142,12 @@ proc nqjs_new_error*(ctx: JSContext, msg: cstring): RawJSValue {.importc, cdecl.
 
 proc nqjs_set_dispatch*(fn: NimoDispatchFn) {.importc, cdecl.}
 proc nqjs_new_host_func*(ctx: JSContext, name: cstring, length: cint, cbId: int64): RawJSValue {.importc, cdecl.}
-proc nqjs_install_interrupt_flag*(rt: JSRuntime, flag: ptr cint) {.importc, cdecl.}
+proc nqjs_new_limits*(): ptr cint {.importc, cdecl.}
+proc nqjs_free_limits*(limits: ptr cint) {.importc, cdecl.}
+proc nqjs_install_interrupt_flag*(rt: JSRuntime, limits: ptr cint) {.importc, cdecl.}
+proc nqjs_push_deadline*(limits: ptr cint, timeoutMs: int64): int64 {.importc, cdecl.}
+proc nqjs_restore_deadline*(limits: ptr cint, prev: int64) {.importc, cdecl.}
+proc nqjs_take_expired*(limits: ptr cint): cint {.importc, cdecl.}
 
 proc nqjs_eval_module*(ctx: JSContext, src: cstring, len: csize_t, filename: cstring): RawJSValue {.importc, cdecl.}
 proc nqjs_val_to_module_def*(v: RawJSValue): JSModuleDef {.importc, cdecl.}
