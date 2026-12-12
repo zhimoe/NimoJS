@@ -1,9 +1,12 @@
 ## Sandboxed Node.js modules for NimoJS (QuickJS-NG):
 ## node:fs, node:fs/promises, node:buffer, node:path, node:process.
-## Every path resolves strictly inside rootDir (blocks `..` and symlink escapes with EACCES).
+## Every path resolves strictly inside rootDir (blocks `..`, symlink and
+## Windows reparse-point escapes with EACCES).
 ## Read-only by default (EROFS) unless allowWrite = true.
 
 import std/[os, strutils, base64, tables, times, json]
+when defined(windows):
+  import std/[winlean, widestrs]
 import ../../nimojs
 import ../qjs/quickjs
 
@@ -21,6 +24,61 @@ proc raiseNodeErr(code, syscall, path, msg: string) {.noreturn.} =
   # Encode structured node error prefix so JS wrapper sets .code / .syscall / .path
   raise newException(JsException, "NODE_ERR|" & code & "|" & syscall & "|" & path & "|" & msg)
 
+when defined(windows):
+  const
+    FileReadAttributes = 0x80'i32
+    FileNameNormalized = 0'i32
+
+  proc getFinalPathNameByHandleW(hFile: Handle, lpszFilePath: WideCString,
+      cchFilePath, dwFlags: DWORD): DWORD {.stdcall, dynlib: "kernel32",
+      importc: "GetFinalPathNameByHandleW".}
+
+  proc isWindowsPathInside(root, path: string): bool =
+    var r = root.replace('\\', '/').toLowerAscii()
+    var p = path.replace('\\', '/').toLowerAscii()
+    while r.len > 1 and r[^1] == '/': r.setLen(r.len - 1)
+    while p.len > 1 and p[^1] == '/': p.setLen(p.len - 1)
+    p == r or p.startsWith(r & "/")
+
+  proc windowsFinalPath(path: string): string =
+    ## Resolves reparse points (symlinks/junctions) through a file handle.
+    ## `expandFilename` only calls GetFullPathName on Windows, which does not
+    ## follow them. Returns `path` unchanged when the handle cannot be opened.
+    let h = createFileW(newWideCString(path), FileReadAttributes,
+      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, Handle(0))
+    if h == INVALID_HANDLE_VALUE: return path
+    defer: discard closeHandle(h)
+    var size = 1024
+    while true:
+      let buf = newWideCString(size)
+      let n = getFinalPathNameByHandleW(h, buf, DWORD(size), FileNameNormalized)
+      if n == 0: return path
+      if n < DWORD(size):
+        result = `$`(buf, int(n))
+        break
+      size = int(n) + 1
+    if result.startsWith("\\\\?\\UNC\\"):
+      result = "\\\\" & result[8 .. ^1]
+    elif result.startsWith("\\\\?\\"):
+      result = result[4 .. ^1]
+
+proc isWindowsDeviceName*(name: string): bool =
+  ## Win32 reserves CON, NUL, COM1..9, ... in every directory, with or without
+  ## an extension. A sandboxed path must not reach those devices.
+  var n = name
+  while n.len > 0 and n[^1] in {' ', '.'}: n.setLen(n.len - 1)
+  let dot = n.find('.')
+  if dot >= 0: n = n[0 ..< dot]
+  while n.len > 0 and n[^1] in {' ', '.'}: n.setLen(n.len - 1)
+  let upper = n.toUpperAscii()
+  if upper in ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]:
+    return true
+  if upper.len >= 3 and (upper[0..2] == "COM" or upper[0..2] == "LPT"):
+    return upper[3..^1] in ["1", "2", "3", "4", "5", "6", "7", "8", "9",
+                            "¹", "²", "³"]
+  false
+
 proc resolveSandboxPath(rootCanon, rawPath, syscall: string, mustExist = false): tuple[full: string, rel: string] =
   if rootCanon.len == 0:
     raiseNodeErr("EACCES", syscall, rawPath, "no root directory configured")
@@ -28,6 +86,12 @@ proc resolveSandboxPath(rootCanon, rawPath, syscall: string, mustExist = false):
     raiseNodeErr("EINVAL", syscall, rawPath, "path contains null byte")
   var cleaned = rawPath.replace('\\', '/')
   while cleaned.startsWith("/"): cleaned = cleaned[1..^1]
+  when defined(windows):
+    if ':' in cleaned:
+      raiseNodeErr("EACCES", syscall, rawPath, "invalid path on Windows")
+    for part in cleaned.split('/'):
+      if isWindowsDeviceName(part):
+        raiseNodeErr("EACCES", syscall, rawPath, "reserved Windows device name")
   let joined = normalizedPath(rootCanon / cleaned)
   if joined != rootCanon and not joined.startsWith(rootCanon & DirSep):
     raiseNodeErr("EACCES", syscall, rawPath, "permission denied (escapes sandbox root)")
@@ -39,6 +103,9 @@ proc resolveSandboxPath(rootCanon, rawPath, syscall: string, mustExist = false):
     let realCheck = expandFilename(checkPath)
     if realCheck != rootCanon and not realCheck.startsWith(rootCanon & DirSep):
       raiseNodeErr("EACCES", syscall, rawPath, "permission denied (symlink escapes sandbox root)")
+    when defined(windows):
+      if not isWindowsPathInside(windowsFinalPath(rootCanon), windowsFinalPath(checkPath)):
+        raiseNodeErr("EACCES", syscall, rawPath, "permission denied (reparse point escapes sandbox root)")
   if mustExist and not (fileExists(joined) or dirExists(joined)):
     raiseNodeErr("ENOENT", syscall, rawPath, "no such file or directory")
 

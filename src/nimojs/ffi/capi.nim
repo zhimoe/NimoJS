@@ -22,7 +22,10 @@ var
 
 initLock(gLock)
 
-proc NimMain() {.importc.}
+when not defined(windows):
+  # Windows DLLs are initialized by the generated DllMain, which calls
+  # NimMain. Unix shared libraries need an explicit call from nimojs_init.
+  proc NimMain() {.importc, cdecl.}
 
 proc setErr(msg: string) =
   gLastError = msg
@@ -49,7 +52,8 @@ proc nimojs_init*() {.exportc, dynlib.} =
       gInitialized = true
       first = true
   if first:
-    NimMain()
+    when not defined(windows):
+      NimMain()
 
 proc nimojs_free_string*(s: cstring) {.exportc, dynlib.} =
   if s != nil:

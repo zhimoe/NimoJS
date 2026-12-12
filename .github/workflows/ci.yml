@@ -27,8 +27,49 @@ jobs:
         run: nimble test_leaks
       - name: Build FFI library
         run: nimble build_lib
-      # Windows only builds here: loading the MinGW-built DLL from Python needs
-      # the MinGW runtime directory on the DLL search path.
       - name: Threaded FFI check (Unix)
         if: runner.os != 'Windows'
         run: python3 tests/check_ffi_threads.py
+      # The MinGW-built DLL needs its runtime DLLs (libgcc/libwinpthread) on
+      # PATH; they live next to gcc.exe.
+      - name: Threaded FFI check (Windows, MinGW)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dirs = @()
+          $gcc = Get-Command gcc.exe -ErrorAction SilentlyContinue
+          if ($null -ne $gcc) { $dirs += Split-Path $gcc.Source }
+          $dirs += @('C:\mingw64\bin', 'C:\msys64\mingw64\bin',
+                     'C:\ProgramData\mingw64\bin')
+          $runtimeDir = $dirs | Where-Object {
+            Test-Path (Join-Path $_ 'libwinpthread-1.dll')
+          } | Select-Object -First 1
+          if ($null -ne $runtimeDir) {
+            Write-Host "Adding $runtimeDir to PATH for MinGW runtime DLLs"
+            $env:PATH = "$runtimeDir;$env:PATH"
+          } else {
+            Write-Host "No MinGW runtime directory found; trying the DLL as-is"
+          }
+          python tests/check_ffi_threads.py
+
+  windows-msvc:
+    name: windows-latest (MSVC)
+    runs-on: windows-latest
+    env:
+      NIMOJS_CC: vcc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.4.2'
+      - name: Test (yrc + orc, MSVC)
+        run: nimble test
+      - name: Test (refc, MSVC)
+        run: nimble test_refc
+      - name: Leak assertion (ENABLE_DUMPS, MSVC)
+        run: nimble test_leaks
+      - name: Build FFI library (MSVC)
+        run: nimble build_lib
+      - name: Threaded FFI check (MSVC)
+        run: python tests/check_ffi_threads.py

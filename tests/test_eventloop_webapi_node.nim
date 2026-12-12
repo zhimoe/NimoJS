@@ -220,3 +220,73 @@ suite "NimoJS EventLoop, WebAPI & Sandboxed Node Modules":
     )
     el.run(timeoutMs = 2000)
     check rt.eval("globalThis.asyncOut").strVal == "HELLO-NIMO"
+
+  test "Windows reserved device names are detected":
+    check isWindowsDeviceName("CON")
+    check isWindowsDeviceName("nul.txt")
+    check isWindowsDeviceName("COM1")
+    check isWindowsDeviceName("lpt9.log")
+    check isWindowsDeviceName("COM¹")
+    check isWindowsDeviceName("CONOUT$")
+    check not isWindowsDeviceName("console")
+    check not isWindowsDeviceName("com0")
+    check not isWindowsDeviceName("readme.md")
+
+  when defined(windows):
+    test "Node sandbox blocks junction escapes":
+      let base = getTempDir() / "nimojs_junction_test"
+      let root = base / "root"
+      let outside = base / "outside"
+      if dirExists(base): removeDir(base)
+      createDir(root)
+      createDir(outside)
+      writeFile(root / "ok.txt", "ok")
+      writeFile(outside / "secret.txt", "top-secret")
+      let junctionPath = root / "link"
+      defer:
+        # rmdir (without /S) removes the junction itself, not its target.
+        discard execShellCmd("cmd /c rmdir \"" & junctionPath & "\" >NUL 2>NUL")
+        if dirExists(base): removeDir(base)
+
+      let rc = execShellCmd("cmd /c mklink /J \"" & junctionPath & "\" \"" &
+        outside & "\" >NUL")
+      if rc != 0:
+        echo "junction creation unavailable; skipping reparse-point test"
+      else:
+        let rt = newRuntime()
+        defer: rt.close()
+        let nodeRes = installNode(rt, NodeOptions(rootDir: root, allowWrite: false))
+        let m = link(compile("junction.js", """
+          import fs from "node:fs";
+          export function read(p) {
+            try { return fs.readFileSync(p, "utf8"); }
+            catch (e) { return e.code || e.name || "error"; }
+          }
+        """), nodeRes)
+        rt.load(m)
+        let f = m.hook("read")
+        check rt.call(f, jsStr(rt, "ok.txt")).strVal == "ok"
+        check rt.call(f, jsStr(rt, "link/secret.txt")).strVal == "EACCES"
+
+    test "Node sandbox blocks Windows device paths":
+      let tmpRoot = getTempDir() / "nimojs_win_device_test"
+      if dirExists(tmpRoot): removeDir(tmpRoot)
+      createDir(tmpRoot)
+      defer:
+        if dirExists(tmpRoot): removeDir(tmpRoot)
+
+      let rt = newRuntime()
+      defer: rt.close()
+      let nodeRes = installNode(rt, NodeOptions(rootDir: tmpRoot, allowWrite: true))
+      let m = link(compile("dev.js", """
+        import fs from "node:fs";
+        export function tryWrite(p) {
+          try { fs.writeFileSync(p, "x"); return "ok"; }
+          catch (e) { return e.code || e.name || "error"; }
+        }
+      """), nodeRes)
+      rt.load(m)
+      let f = m.hook("tryWrite")
+      check rt.call(f, jsStr(rt, "ok.txt")).strVal == "ok"
+      for p in ["NUL", "CON", "sub/COM1", "C:/escape.txt"]:
+        check rt.call(f, jsStr(rt, p)).strVal == "EACCES"
