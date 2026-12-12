@@ -14,6 +14,11 @@ class NimoJSError(RuntimeError):
     """Raised when NimoJS compilation or execution fails."""
 
 
+# os.add_dll_directory returns a handle that must stay alive for the
+# directory to remain in the DLL search path.
+_dll_directory_handles: list[Any] = []
+
+
 def _default_lib_name() -> str:
     sys_name = platform.system()
     if sys_name == "Darwin":
@@ -48,7 +53,7 @@ def _load_library(lib_path: str | os.PathLike[str] | None = None) -> ctypes.CDLL
                 pass
             for directory in search_dirs:
                 try:
-                    os.add_dll_directory(directory)
+                    _dll_directory_handles.append(os.add_dll_directory(directory))
                 except OSError:
                     pass
 
@@ -145,6 +150,9 @@ class Runtime:
         webapi: bool = False,
         lib_path: str | os.PathLike[str] | None = None,
     ) -> None:
+        # Set both before loading so __del__ is safe when _load_library raises.
+        self._lib = None
+        self._handle = 0
         self._lib = _load_library(lib_path)
         self._handle = self._lib.nimojs_runtime_new(
             int(memory_limit),
