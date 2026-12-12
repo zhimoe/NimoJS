@@ -11,8 +11,17 @@
 ## 1. 现状架构（已实现）
 
 ```text
-src/nimojs.nim            公共 API 单文件(~860行): Runtime/Module/Hook/JsValue/RuntimePool/JSON/compile*
+src/nimojs.nim            公共 API 聚合层: 只 re-export core/*
 src/nimojs/
+  core/types.nim          核心类型 + JsValue 生命周期(=destroy/追踪/失效化)
+  core/value.nim          JsValue 构造、谓词、属性访问
+  core/exception.nim      QuickJS 异常到 NimoJS 错误层级的映射
+  core/module.nim         compile*/link/导出内省
+  core/runtime.nim        Runtime、原生回调、模块加载、eval/load/call、Promise
+  core/json.nim           JSON 与宿主转换、setGlobal/unmarshal
+  core/pool.nim           RuntimePool
+  core/options.nim        codeModeOptions / pluginOptions
+  core/js/*.js            内置初始化脚本(staticRead: 冻结、queueMicrotask、dynamic code)
   qjs/quickjs.nim         静态编译 QuickJS-NG + FFI
   qjs/qjs_bridge.c        JSValue 宏封装、中断标志回调、模块加载钩子
   qjs/quickjs-ng/         vendored 于 srcDir 内
@@ -21,12 +30,14 @@ src/nimojs/
   engine/errors.nim       错误层级
   eventloop/              setTimeout/Interval/Immediate、线程安全 post
   webapi/                 console/URL/Headers/Request/Response/fetch/Streams/TextEncoder/crypto...
+  webapi/bootstrap.js     Web API 初始化脚本(staticRead)
   node/                   node:fs/buffer/path/process，限 rootDir，默认只读
+  node/bootstrap.js       node 模块初始化脚本(staticRead)
   plugin/                 Pi + moejs 插件宿主(PluginHost)
   ffi/capi.nim            C ABI(include/nimojs.h) + Python 绑定
 ```
 
-依赖方向：`qjs` → `nimojs.nim` → `eventloop / webapi / node` → `plugin` / `ffi`。
+依赖方向：`qjs` → `core/*` → `eventloop / webapi / node` → `plugin / ffi`；`nimojs.nim` 只负责聚合导出。
 
 已有能力：内存上限（可选）、线程安全 `interrupt()`、默认冻结内置原型、`disableDynamicCode`/`maxDynamicSource`、fs 越界与符号链接拦截、`allowUrl`/`fetchHandler`、模块图 `link/Resolver/Importer`、`unmarshal[T]`。
 
@@ -89,8 +100,8 @@ flowchart TB
 - [x] `JsValue`（ref）在 `Runtime.close()` 后或跨线程被释放有 use-after-free 风险，需集中追踪/失效化并加压力测试。
 
 ### P1 结构
-- [ ] `nimojs.nim` 859 行单文件，需拆分。
-- [ ] 嵌入的 JS 字符串（冻结、queueMicrotask、dynamic code、webapi/node）散在 Nim 源码里。
+- [x] `nimojs.nim` 859 行单文件，需拆分（已拆到 `core/{types,value,exception,module,runtime,json,pool,options}.nim`，顶层仅 re-export）。
+- [x] 嵌入的 JS 字符串（冻结、queueMicrotask、dynamic code、webapi/node）散在 Nim 源码里（已移到 `.js` 并用 `staticRead` 加载）。
 - [ ] 纯 Nim 解析器 ~3300 行仅用于依赖/导出提取与 TS 擦除：评估改用 QuickJS 模块 API，或补测试/模糊；`test_syntax.nim` 仅 74 行。
 - [ ] `config.nims` 全局 `mm:yrc` 影响下游，应只对 tests 生效，并声明支持矩阵。
 - [ ] `bindings/python/__pycache__` 不应入库。
