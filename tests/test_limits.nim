@@ -1,4 +1,4 @@
-import std/unittest
+import std/[unittest, strutils]
 import ../src/nimojs
 
 suite "resource limits":
@@ -103,3 +103,33 @@ suite "runtime pool":
     pool.release(a)
     pool.release(b)
     check b.closed
+
+import ../src/nimojs/webapi/webapi
+
+suite "console limits":
+  test "entries and bytes are capped with a single truncation notice":
+    var got: seq[string]
+    let rt = newRuntime()
+    defer: rt.close()
+    installWebApi(rt, WebApiOptions(
+      onConsole: proc(l: string, a: seq[string]) = got.add(l & ":" & a.join(" ")),
+      maxConsoleEntries: 3, maxConsoleBytes: 1000))
+    discard rt.eval("for (let i=0;i<100;i++) console.log('x'+i)")
+    check got.len == 4
+    check got[3].contains("truncated")
+    got.setLen(0)
+    let rt2 = newRuntime()
+    defer: rt2.close()
+    installWebApi(rt2, WebApiOptions(
+      onConsole: proc(l: string, a: seq[string]) = got.add(a.join(" ")),
+      maxConsoleBytes: 50))
+    discard rt2.eval("console.log('a'.repeat(40)); console.log('b'.repeat(40)); console.log('c')")
+    check got.len == 2
+
+suite "value release":
+  test "dropped JsValues release their JS references (no leak under the active mm)":
+    let rt = newRuntime(Options(memoryLimit: 20 * 1024 * 1024))
+    defer: rt.close()
+    for i in 0 ..< 5000:
+      discard rt.eval("'x'.repeat(10000) + " & $i)   # ~50 MB if every result leaked
+    check rt.stats().allocBytes < 20 * 1024 * 1024

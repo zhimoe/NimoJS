@@ -32,6 +32,8 @@ type
     enableDefaultHttp*: bool
     allowUrl*: AllowUrlHook
     maxResponseBytes*: int
+    maxConsoleEntries*: int   ## console calls forwarded to onConsole; 0 = unlimited
+    maxConsoleBytes*: int     ## total bytes forwarded to onConsole; 0 = unlimited
 
 proc monoMsFloat(): float64 =
   float64(inNanoseconds(getMonoTime() - MonoTime())) / 1_000_000.0
@@ -380,6 +382,9 @@ const webApiBootstrapJs = """
 proc installWebApi*(rt: Runtime, opts = WebApiOptions()) =
   let o = opts
 
+  var consoleEntries = 0
+  var consoleBytes = 0
+  var consoleTruncated = false
   rt.setGlobal("__nimo_console", proc(r: Runtime, tv: JsValue, a: openArray[JsValue]): JsValue =
     let lvl = arg(a, 0, r).strVal
     let arr = arg(a, 1, r)
@@ -387,7 +392,18 @@ proc installWebApi*(rt: Runtime, opts = WebApiOptions()) =
     for i in 0..<arr.arrayLen():
       strs.add(arr.getIndex(i).strVal)
     if o.onConsole != nil:
-      o.onConsole(lvl, strs)
+      var size = 0
+      for x in strs: size += x.len
+      let overEntries = o.maxConsoleEntries > 0 and consoleEntries >= o.maxConsoleEntries
+      let overBytes = o.maxConsoleBytes > 0 and consoleBytes + size > o.maxConsoleBytes
+      if consoleTruncated or overEntries or overBytes:
+        if not consoleTruncated:
+          consoleTruncated = true
+          o.onConsole("warn", @["[console output truncated: limit reached]"])
+      else:
+        inc consoleEntries
+        consoleBytes += size
+        o.onConsole(lvl, strs)
     jsUndef(r)
   , length = 2)
 
