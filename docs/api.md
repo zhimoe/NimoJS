@@ -82,7 +82,10 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
   `allowUrl` for untrusted code. `maxResponseBytes`, `maxConsoleEntries` and
   `maxConsoleBytes` bound responses and host console forwarding.
 - **Node modules** (`installNode`): every path is canonicalized inside `rootDir`;
-  `..` and symlink escapes fail with `EACCES`. Writes fail with `EROFS` unless
+  `..` and symlink escapes fail with `EACCES`. On Windows, reparse points are
+  resolved with `GetFinalPathNameByHandleW`, and reserved device names (`CON`,
+  `NUL`, `COM1`..`COM9`, `LPT1`..`LPT9`, including superscript variants) and
+  paths containing `:` are rejected. Writes fail with `EROFS` unless
   `allowWrite: true`; `allowHook` can veto individual operations. Host
   environment variables are not inherited — pass an explicit `env` table.
 - **Plugins** (`newPluginHost`): `PluginHostOptions` supplies host-wide defaults.
@@ -133,8 +136,11 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
 
 `CodeModeOptions` fields: `runtime: Options` (start from
 `defaultCodeModeOptions()`), `typeScript`, `execTimeoutMs` (0 = none),
-`toolTimeoutMs` (0 = rely on the overall deadline), `maxToolArgBytes`,
-`maxToolResultBytes`, `maxOutputBytes`, `maxLogs`, `maxLogBytes`.
+`toolTimeoutMs` (0 = rely on the overall deadline), `abortCheck: proc(): bool`
+(polled between event-loop ticks on the calling thread; returning true cancels
+with `eekInterrupted`; a tight CPU loop is still bounded by `execTimeoutMs`),
+`maxToolArgBytes`, `maxToolResultBytes`, `maxOutputBytes`, `maxLogs`,
+`maxLogBytes`.
 
 With the defaults, user code runs in strict mode with `eval`/`Function`
 disabled and frozen intrinsics; `require`/`process` are absent and `fetch`

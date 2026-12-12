@@ -79,6 +79,8 @@ The default `defaultCodeModeOptions()` uses `codeModeOptions()` (32 MiB, 5 s,
 frozen intrinsics, dynamic code disabled). Async tools use `asyncTool` with
 `ctx.resolve` / `ctx.reject`, or `futureTool` for `Future[JsonNode]`. Logs are
 capped, tool calls are counted, and errors keep user-relative stack lines.
+Set `abortCheck` to let a host cancel a running script (returns
+`eekInterrupted`); the callback is polled on the calling thread.
 
 ## Threading & Sandbox Model
 
@@ -92,8 +94,9 @@ capped, tool calls are counted, and errors keep user-relative stack lines.
   and `timeoutMs` bound each runtime.
 - `installWebApi` has no network access unless you supply `fetchHandler` or opt
   into `enableDefaultHttp` (pair it with `allowUrl`). `installNode` confines all
-  paths to `rootDir`, blocks `..` / symlink escapes, is read-only unless
-  `allowWrite: true`, and inherits no host environment variables.
+  paths to `rootDir`, blocks `..` / symlink escapes (and Windows device names),
+  is read-only unless `allowWrite: true`, and inherits no host environment
+  variables.
 
 See [docs/api.md](docs/api.md) for every `Options`, `WebApiOptions` and
 `NodeOptions` field.
@@ -111,6 +114,11 @@ NimoJS supports `refc`, `orc` and `yrc`. The shared library task builds with
 runtimes concurrently. `-d:nimojsDumpLeaks` compiles QuickJS with
 `ENABLE_DUMPS`; `tests/check_leaks.nim` then aborts on any object, string,
 atom or memory leak when a runtime is closed.
+
+On Windows, `nimble build_lib` produces `nimojs.dll` for the Python/C FFI;
+put the MinGW runtime directory on `PATH` when loading a MinGW-built DLL, or
+build with `NIMOJS_CC=vcc nimble build_lib` (and use the same variable for
+`test` / `test_refc` / `test_leaks`). CI runs both the MinGW and MSVC paths.
 
 ## Documentation & Examples
 
