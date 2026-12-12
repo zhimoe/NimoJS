@@ -112,7 +112,7 @@ flowchart TB
 - [x] CI 仅 ubuntu：补 macOS、Windows（`ci.yml` 已改 ubuntu/macos/windows 矩阵，跑 yrc+orc、refc、泄漏断言和 FFI 构建；Unix 额外跑线程 FFI 检查。Windows 分支待首次 CI 实跑确认）。
 - [x] `qjs/quickjs.nim` 无 MSVC/MinGW 编译与链接分支（MSVC 用 `/I`、`/std:c11`、`/D_CRT_SECURE_NO_WARNINGS` 与 `kernel32.lib`；MinGW 用 `-I`、`-lkernel32`。CI 的 Windows job 使用 MinGW，MSVC 分支尚需额外的 vcc job 实跑确认）。
 - [x] 启用 `JS_SetDumpFlags(JS_DUMP_LEAKS)` 做泄漏断言（`-d:nimojsDumpLeaks` 打开 `ENABLE_DUMPS`；`nimble test_leaks` 在关闭每个 runtime 前设置 `JS_ABORT_ON_LEAKS`，泄漏即 abort；已用故意泄漏的 raw JSValue 做阳性对照）。
-- [x] 缺测试：超时、OOM、深递归、池污染、并发池、FFI 多线程（已补 OOM 与池污染；并发池在 orc/yrc 下跑 4 线程 acquire/release；FFI 多线程由 `tests/check_ffi_threads.py` 覆盖）。
+- [x] 缺测试：超时、OOM、深递归、池污染、并发池、FFI 多线程（已补 OOM 与池污染；并发池在 yrc 下跑 4 线程 acquire/release；FFI 多线程由 `tests/check_ffi_threads.py` 覆盖）。
 - [x] README/api 补 `Options` 全字段、线程模型（Runtime 非线程安全；仅 `interrupt()` 与 `EventLoop.post` 可跨线程）、node/fetch 权限模型（`docs/api.md` 增加 Runtime Options / Threading Model / Sandbox & Permission Model，README 增加摘要）。
 
 ### P3 功能缺口
@@ -134,5 +134,5 @@ flowchart TB
 - 宿主错误名：冻结 `Error.prototype` 后 `name` 不可写，`JS_SetPropertyStr` 会静默失败；改用 `JS_DefinePropertyValueStr` 定义自有属性，`ToolError` / `RangeError` 等名称在 JS 侧可见。
 - JsValue 生命周期：每个 runtime 用一块手工分配的 sentinel + 双向链表记录存活值；析构器只操作链表节点和节点内的 `JSRuntime` 指针，不读取可能已被 yrc 同批回收的 `RuntimeObj`。`detachLiveValues` 在锁内不做 Nim 分配或 ref 赋值（refc 会同步回收，析构器可能重入同一把锁）。
 - Runtime 不再以 `JsValue` 持有模块命名空间和合成模块（改为 `RawJSValue` 并手动释放），避免 `Runtime ↔ JsValue` 环让 yrc 把二者放进同一批无序销毁。
-- ORC：`JsValueObj.=destroy` 不在析构器里释放 `rt`（Nim 2.4.2 会在 `unregisterCycle` 崩溃），因此关闭后的 runtime 会保留一小块固定的记账分配（实测约 2 KB/runtime，与模块大小无关）；`close()` 会清空模块图、`opts` 等字段。yrc 不保留。
+- 三种模式下 `JsValueObj.=destroy` 统一释放 `rt`，不存在按 mm 分支的生命周期策略；唯一需要区分 mm 的是跨线程所有权：ORC 的循环根记账是线程局部的，跨线程释放 cyclic ref 会崩，因此并发池只用 yrc（见并发模型）。
 - 选项对象：内联 `NodeOptions(env: toTable())` 经多层值对象传递时可能被 blit 进临时对象，临时对象销毁后留下别名；`installNode` 逐字段复制并深拷贝字符串与 env，避免 NodeContext 指向已释放的缓冲区。

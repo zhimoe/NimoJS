@@ -89,11 +89,8 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
   `loadExtensionWithManifest` gives each plugin its own runtime with explicit
   webapi / node / event-loop capabilities, a hook allowlist, memory / stack /
   time limits and a consecutive-failure circuit breaker. This isolation works
-  under `refc`, `orc` and `yrc`. Under `orc`, Nim 2.4.2 cannot release a cyclic
-  runtime reference from a custom destructor, so a closed runtime retains a
-  small, fixed bookkeeping allocation (roughly 2 KB per runtime, independent of
-  module size; `close()` clears its modules and options). Use `yrc` for
-  long-running hosts that load and unload many plugins.
+  under `refc`, `orc` and `yrc`; each plugin runtime is single-threaded. Use
+  `yrc` if runtimes must be moved between threads.
 
 ### Data Conversion & Pool
 | Proc | Description |

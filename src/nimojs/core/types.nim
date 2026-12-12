@@ -134,10 +134,8 @@ proc `=destroy`*(v: var JsValueObj) =
     v.node = nil
     nqjs_free_value_rt(node.qjsRt, v.raw)
     dealloc(node)
-  # Releasing the ref from a custom destructor trips ORC's unregisterCycle for
-  # cyclic Runtime values in Nim 2.4.2; leave the ref to the runtime instead.
-  when not defined(gcOrc):
-    v.rt = nil
+  # A custom =destroy replaces field destruction; release the runtime ref.
+  v.rt = nil
 
 proc initRuntimeState*(rt: Runtime) =
   let sent = cast[ptr LiveSentinel](alloc0(sizeof(LiveSentinel)))

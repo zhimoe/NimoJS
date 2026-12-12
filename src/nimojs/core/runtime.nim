@@ -197,13 +197,6 @@ proc close*(rt: Runtime) =
   rt.pluginContext = nil
   rt.nodeContext = nil
   rt.hostRefs.setLen(0)
-  # Under ORC a closed runtime object can stay alive because JsValues created
-  # before the ORC destructor guard was needed keep a ref to it; drop the
-  # payloads so the retained cell stays small.
-  rt.loadedMod = nil
-  rt.moduleMap.clear()
-  rt.opts = Options()
-  rt.interruptReason = ""
 
 proc newRuntime*(opts = Options()): Runtime =
   if not gDispatchInstalled.exchange(true, moRelaxed):
