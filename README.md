@@ -58,8 +58,13 @@ echo decoded.message # Hello, niya
 ## Running Tests
 
 ```sh
-nimble test
+nimble test       # yrc + orc
+nimble test_refc  # Nim's default refc collector
 ```
+
+NimoJS supports `refc`, `orc` and `yrc`. The shared library task builds with
+`--mm:orc -d:useMalloc`; the flag is required when many foreign threads create
+runtimes concurrently.
 
 ## Documentation & Examples
 

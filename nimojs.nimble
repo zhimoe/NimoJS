@@ -8,8 +8,12 @@ srcDir        = "src"
 # Dependencies
 requires "nim >= 2.4.0"
 
-task test, "Run the full NimoJS test suite":
-  exec "nim c -r tests/test_all.nim"
+task test, "Run the full NimoJS test suite under yrc and orc":
+  exec "nim c -r --mm:yrc tests/test_all.nim"
+  exec "nim c -r --mm:orc tests/test_all.nim"
+
+task test_refc, "Run the full NimoJS test suite under refc (Nim's default)":
+  exec "nim c -r --mm:refc tests/test_all.nim"
 
 task build_lib, "Build C ABI shared library (libnimojs.dylib / .so / .dll) for Python/C/FFI":
   # -d:useMalloc: Nim's thread-local allocator livelocks when many foreign (e.g. Python) threads

@@ -103,7 +103,7 @@ flowchart TB
 - [x] `nimojs.nim` 859 行单文件，需拆分（已拆到 `core/{types,value,exception,module,runtime,json,pool,options}.nim`，顶层仅 re-export）。
 - [x] 嵌入的 JS 字符串（冻结、queueMicrotask、dynamic code、webapi/node）散在 Nim 源码里（已移到 `.js` 并用 `staticRead` 加载）。
 - [ ] 纯 Nim 解析器 ~3300 行仅用于依赖/导出提取与 TS 擦除：评估改用 QuickJS 模块 API，或补测试/模糊；`test_syntax.nim` 仅 74 行。
-- [ ] `config.nims` 全局 `mm:yrc` 影响下游，应只对 tests 生效，并声明支持矩阵。
+- [x] `config.nims` 全局 `mm:yrc` 影响下游，应只对 tests 生效，并声明支持矩阵（已移除全局 yrc；`nimble test` 跑 yrc+orc，`test_refc` 覆盖 refc，README 声明三者均支持）。
 - [ ] `bindings/python/__pycache__` 不应入库。
 
 ### P2 平台与测试
@@ -122,3 +122,4 @@ flowchart TB
 - 以当前代码为基础演进，不按早期 GPT 设计稿重写：现有 Pi 兼容、TS、模块图、node/webapi 已满足"生态插件"目标。
 - 旧稿中保留采纳的思想：资源护栏、池熔断、`ExecResult` 结构化反馈、tools 桥、async IIFE 包装。
 - 放弃的旧稿设计：`JsSandbox` 专用类型、强制 `plugin.json`、强制 `--mm:orc`、chronos 依赖、`vendor/` 目录布局。
+- 内存管理：库支持 `refc` / `orc` / `yrc`；`nimble test` 固定跑 yrc+orc，`test_refc` 覆盖默认收集器。FFI 共享库单独使用 `--mm:orc -d:useMalloc`，以避开 Nim 线程本地分配器在多外语线程下的活锁。
