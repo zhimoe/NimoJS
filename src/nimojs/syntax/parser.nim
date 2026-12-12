@@ -1784,6 +1784,20 @@ proc parseExportDecl(p: var Parser): Node =
 
   # `export default ...`
   if p.match(tkDefault):
+    # TypeScript `export default interface ...` is type-only; emit nothing.
+    if p.opts.typeScript and p.isContextual("interface") and
+       not p.peekToken().lineBefore and p.peekToken().kind == tkIdent:
+      discard p.parseStatement()
+      p.eraseSpan(pos.offset, p.lastEndOff)
+      return newNode(nkEmptyStmt, pos)
+    # TypeScript `export default abstract class ...`; erase the `abstract` modifier.
+    if p.opts.typeScript and p.isContextual("abstract") and p.peekToken().kind == tkClass:
+      let apos = p.cur.pos
+      discard p.advance()
+      p.eraseSpan(apos.offset, p.lastEndOff)
+      result = newNode(nkExportDefaultDecl, pos)
+      result.left = p.parseClass(isDecl = false)
+      return result
     result = newNode(nkExportDefaultDecl, pos)
     if p.cur.kind == tkFunction:
       result.left = p.parseFunction(isDecl = false)
@@ -1868,6 +1882,11 @@ proc parseExportDecl(p: var Parser): Node =
   # `export var/let/const/function/class ...`
   result = newNode(nkExportNamedDecl, pos)
   result.left = p.parseStatement()
+  if p.opts.typeScript and result.left != nil and result.left.kind == nkEmptyStmt:
+    # The declaration was type-only (e.g. an overload signature with no body).
+    # parseStatement erased its own span, so extend the erasure over `export`.
+    p.eraseSpan(pos.offset, p.lastEndOff)
+    return newNode(nkEmptyStmt, pos)
 
 # ---------------------------------------------------------------------------
 # Statements dispatcher

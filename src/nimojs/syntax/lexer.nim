@@ -17,7 +17,33 @@ type
     col*: int
     allowHtmlComment*: bool
 
+proc positionAtByte(src: string, bytePos: int): tuple[line, col: int] =
+  ## 1-based line/column for a byte offset, using the same CR/LF rules as `advance`.
+  result = (1, 1)
+  var i = 0
+  if src.len >= 3 and src[0] == '\xEF' and src[1] == '\xBB' and src[2] == '\xBF':
+    i = 3  # initLexer skips the BOM without advancing the column
+  while i < bytePos and i < src.len:
+    if src[i] == '\n':
+      inc result.line
+      result.col = 1
+      inc i
+    elif src[i] == '\r':
+      inc result.line
+      result.col = 1
+      inc i
+      if i < src.len and src[i] == '\n': inc i
+    else:
+      inc result.col
+      inc i
+
 proc initLexer*(file, src: string, allowHtmlComment = false): Lexer =
+  # Source text is UTF-8. Reject malformed input up front so scanners never slice
+  # past a truncated multi-byte sequence (fuzz regression: IndexDefect in identifiers).
+  let badByte = validateUtf8(src)
+  if badByte >= 0:
+    let pos = positionAtByte(src, badByte)
+    raise newSyntaxError(file, pos.line, pos.col, "Invalid UTF-8 byte sequence")
   result = Lexer(
     file: file,
     src: src,
@@ -235,20 +261,21 @@ proc scanIdentifier(L: var Lexer, startPos: SourcePos, isPrivate = false): Token
         inc L.offset
         inc L.col
       else:
-        # Read full UTF-8 rune
+        # Read one UTF-8 rune. `initLexer` validates the source, but keep a bounds
+        # guard here so direct Lexer users cannot trigger an out-of-range slice.
+        let byteLen = runeLenAt(L.src, L.offset)
+        if byteLen <= 0 or L.offset + byteLen > L.src.len:
+          raise newSyntaxError(L.file, startPos.line, startPos.col, "Invalid UTF-8 sequence")
         var r: Rune
-        let rLen = graphemeLen(L.src, L.offset)
         fastRuneAt(L.src, L.offset, r, doInc = false)
         let cp = int(r)
         # Stop on Unicode whitespace / line terminators
         if cp == 0x00A0 or cp == 0xFEFF or cp == 0x2028 or cp == 0x2029 or cp == 0x3000 or
            (cp >= 0x2000 and cp <= 0x200A) or cp == 0x202F:
           break
-        let byteLen = runeLenAt(L.src, L.offset)
         val.add(L.src[L.offset ..< L.offset + byteLen])
         L.offset += byteLen
         inc L.col
-        discard rLen
     elif c == '\\' and L.peek(1) == 'u':
       hasEsc = true
       L.offset += 2
