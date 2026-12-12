@@ -85,11 +85,12 @@ and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
 - **Plugins** (`newPluginHost`): `PluginHostOptions` supplies host-wide defaults.
   `loadExtensionWithManifest` gives each plugin its own runtime with explicit
   webapi / node / event-loop capabilities, a hook allowlist, memory / stack /
-  time limits and a consecutive-failure circuit breaker. This isolation needs
-  `--mm:yrc` or `--mm:refc`. Under `--mm:orc`, `loadExtension` loads into the
-  shared host runtime instead (manifest loading is rejected; no per-plugin
-  capabilities or limits; one module per host), because closing per-plugin
-  runtimes currently trips ORC's cycle bookkeeping in Nim 2.4.2.
+  time limits and a consecutive-failure circuit breaker. This isolation works
+  under `refc`, `orc` and `yrc`. Under `orc`, Nim 2.4.2 cannot release a cyclic
+  runtime reference from a custom destructor, so a closed runtime retains a
+  small, fixed bookkeeping allocation (roughly 2 KB per runtime, independent of
+  module size; `close()` clears its modules and options). Use `yrc` for
+  long-running hosts that load and unload many plugins.
 
 ### Data Conversion & Pool
 | Proc | Description |

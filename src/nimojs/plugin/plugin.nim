@@ -138,9 +138,8 @@ proc defaultPluginManifest*(opts: PluginHostOptions, name = ""): PluginManifest 
 # ---------------------------------------------------------------------------
 
 proc newPluginHost*(opts = PluginHostOptions(enableWebApi: true, enableEventLoop: true)): PluginHost =
-  ## Creates the host runtime (kept for compatibility) plus empty plugin tables.
-  ## Under yrc/refc plugins load into per-plugin runtimes; under ORC they share
-  ## this host runtime (see `loadExtensionWithManifest`).
+  ## Creates the host runtime plus empty plugin tables. Plugins loaded with a
+  ## manifest get their own runtime and never execute on this host runtime.
   let rt = newRuntime(opts.runtimeOpts)
   result = PluginHost(rt: rt, opts: opts)
   if opts.enableEventLoop:
@@ -152,18 +151,13 @@ proc newPluginHost*(opts = PluginHostOptions(enableWebApi: true, enableEventLoop
 
 proc close*(host: PluginHost) =
   ## Closes every plugin runtime and the host runtime. Idempotent.
-  ## Under ORC the shared runtime stays open until process exit (plugin tables
-  ## are still cleared): closing callback-heavy runtimes currently crashes
-  ## Nim's ORC cycle bookkeeping.
   if host == nil: return
   for _, inst in host.plugins:
-    when not defined(gcOrc):
-      if inst.rt != nil and not inst.rt.closed:
-        inst.rt.close()
+    if inst.rt != nil and not inst.rt.closed:
+      inst.rt.close()
     inst.state = ppsDisabled
-  when not defined(gcOrc):
-    if host.rt != nil and not host.rt.closed:
-      host.rt.close()
+  if host.rt != nil and not host.rt.closed:
+    host.rt.close()
   # Drop host-side references to detached JsValues and PluginInstances.
   host.tools.clear()
   host.commands.clear()
@@ -175,9 +169,8 @@ proc disableInstance(inst: PluginInstance, reason: string) =
   if inst == nil or inst.state == ppsDisabled: return
   inst.state = ppsDisabled
   inst.lastError = reason
-  when not defined(gcOrc):
-    if inst.rt != nil and not inst.rt.closed:
-      inst.rt.close()
+  if inst.rt != nil and not inst.rt.closed:
+    inst.rt.close()
 
 proc disablePlugin*(host: PluginHost, name, reason: string) =
   if host != nil and name in host.plugins:
@@ -381,81 +374,19 @@ proc mergePlugin(host: PluginHost, inst: PluginInstance) =
 proc loadExtensionWithManifest*(host: PluginHost, manifest: PluginManifest,
                                 source: string, isTypeScript = false,
                                 resolver: Resolver = nil): PluginInstance =
-  when defined(gcOrc):
-    raise newException(NimoJsError,
-      "nimojs: per-plugin manifests require --mm:yrc or --mm:refc; " &
-      "under ORC use loadExtension (shared host runtime)")
-  else:
-    if host == nil:
-      raise newException(NimoJsError, "nimojs: nil PluginHost")
-    if manifest.name.len == 0:
-      raise newException(NimoJsError, "nimojs: plugin manifest requires a name")
-    if manifest.name in host.plugins:
-      raise newException(NimoJsError, "nimojs: plugin already loaded: " & manifest.name)
+  if host == nil:
+    raise newException(NimoJsError, "nimojs: nil PluginHost")
+  if manifest.name.len == 0:
+    raise newException(NimoJsError, "nimojs: plugin manifest requires a name")
+  if manifest.name in host.plugins:
+    raise newException(NimoJsError, "nimojs: plugin already loaded: " & manifest.name)
 
-    var inst: PluginInstance = nil
-    try:
-      inst = createPluginInstance(host, manifest)
-      let m = if isTypeScript: compileTS(manifest.name, source)
-              else: compile(manifest.name, source)
-      let nodeResolver = inst.nodeResolver
-      let effectiveResolver: Resolver = proc(refName, spec: string): Module =
-        if resolver != nil:
-          let found = resolver(refName, spec)
-          if found != nil: return found
-        if nodeResolver != nil:
-          return nodeResolver(refName, spec)
-        nil
-      let linked = if m.requests().len > 0: link(m, effectiveResolver) else: m
-      inst.module = linked
-      inst.rt.load(linked)
-
-      let defExport = inst.rt.exportVal("default")
-      if defExport != nil and defExport.isCallable():
-        let piObj = buildPiApiObject(inst)
-        let initRes = inst.rt.callFunction(defExport, jsUndef(inst.rt), piObj)
-        discard settleIfPromise(inst, initRes, hookTimeout(inst))
-
-      mergePlugin(host, inst)
-      # The host tables are now authoritative. Dropping the instance-local copies
-      # avoids duplicate JsValue/JsonNode refs and inst <-> tools cycles that the
-      # ORC cycle collector mishandles when a node-enabled runtime is closed.
-      inst.tools.clear()
-      inst.commands.clear()
-      inst.eventHandlers.clear()
-      host.loadedModules.add(linked)
-      result = inst
-    except CatchableError:
-      if inst != nil and inst.rt != nil:
-        inst.rt.close()
-        inst.state = ppsDisabled
-      raise
-
-when defined(gcOrc):
-  proc loadSharedExtension(host: PluginHost, manifest: PluginManifest,
-                           source: string, isTypeScript = false,
-                           resolver: Resolver = nil): PluginInstance =
-    ## ORC fallback: all plugins share the host runtime; per-plugin
-    ## capabilities/limits are not enforced. `Runtime.load` supports one module
-    ## per runtime, so only one shared extension can be loaded.
-    if host == nil:
-      raise newException(NimoJsError, "nimojs: nil PluginHost")
-    if manifest.name.len == 0:
-      raise newException(NimoJsError, "nimojs: plugin manifest requires a name")
-    if manifest.name in host.plugins:
-      raise newException(NimoJsError, "nimojs: plugin already loaded: " & manifest.name)
-    let inst = PluginInstance(
-      manifest: manifest,
-      rt: host.rt,
-      el: host.el,
-      nodeResolver: host.nodeResolver,
-      state: ppsReady,
-      tools: initOrderedTable[string, ToolDef](),
-      commands: initOrderedTable[string, CommandDef](),
-      eventHandlers: initTable[string, seq[JsValue]]())
+  var inst: PluginInstance = nil
+  try:
+    inst = createPluginInstance(host, manifest)
     let m = if isTypeScript: compileTS(manifest.name, source)
             else: compile(manifest.name, source)
-    let nodeResolver = host.nodeResolver
+    let nodeResolver = inst.nodeResolver
     let effectiveResolver: Resolver = proc(refName, spec: string): Module =
       if resolver != nil:
         let found = resolver(refName, spec)
@@ -465,29 +396,34 @@ when defined(gcOrc):
       nil
     let linked = if m.requests().len > 0: link(m, effectiveResolver) else: m
     inst.module = linked
-    host.rt.load(linked)
-    let defExport = host.rt.exportVal("default")
+    inst.rt.load(linked)
+
+    let defExport = inst.rt.exportVal("default")
     if defExport != nil and defExport.isCallable():
       let piObj = buildPiApiObject(inst)
-      let initRes = host.rt.callFunction(defExport, jsUndef(host.rt), piObj)
+      let initRes = inst.rt.callFunction(defExport, jsUndef(inst.rt), piObj)
       discard settleIfPromise(inst, initRes, hookTimeout(inst))
+
     mergePlugin(host, inst)
+    # The host tables are now authoritative. Dropping the instance-local copies
+    # avoids duplicate JsValue/JsonNode refs and inst <-> tools cycles that the
+    # cycle collector mishandles when a node-enabled runtime is closed.
     inst.tools.clear()
     inst.commands.clear()
     inst.eventHandlers.clear()
     host.loadedModules.add(linked)
-    inst
+    result = inst
+  except CatchableError:
+    if inst != nil and inst.rt != nil:
+      inst.rt.close()
+      inst.state = ppsDisabled
+    raise
 
 proc loadExtension*(host: PluginHost, name, source: string,
                     isTypeScript = false, resolver: Resolver = nil) =
-  ## Under yrc/refc this is an isolated per-plugin runtime; under ORC it uses
-  ## the shared host runtime (no per-plugin capabilities/limits).
-  when defined(gcOrc):
-    discard loadSharedExtension(host, defaultPluginManifest(host.opts, name),
-                                source, isTypeScript, resolver)
-  else:
-    discard loadExtensionWithManifest(host, defaultPluginManifest(host.opts, name),
-                                      source, isTypeScript, resolver)
+  ## Loads an isolated plugin using a manifest derived from the host options.
+  discard loadExtensionWithManifest(host, defaultPluginManifest(host.opts, name),
+                                    source, isTypeScript, resolver)
 
 proc loadExtensionFile*(host: PluginHost, filePath: string, resolver: Resolver = nil) =
   let src = readFile(filePath)

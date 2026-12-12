@@ -7,7 +7,7 @@
 - **Engine Core**: Vendored [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (MIT, C99) statically compiled via Nim `{.compile.}` — zero external runtime dependencies, native `JS_SetMemoryLimit`, native thread-safe `JS_SetInterruptHandler`, full ES2024+ standard library.
 - **TypeScript Type-Stripping (`compileTS` / `compileFunctionTS`)**: Pure-Nim line-preserving TS parser & span stripper so QuickJS-NG runs TypeScript directly with accurate line numbers in stack traces.
 - **Plugin Ecosystems Supported**:
-  - **Pi-style Agent Extensions (`nimojs/plugin/plugin`)**: `export default function (pi) { pi.registerTool(...); pi.registerCommand(...); pi.on(...); }`. With `--mm:yrc` / `--mm:refc`, each plugin runs in its own runtime under a `PluginManifest` (capabilities, limits, hook allowlist). Under `--mm:orc`, `loadExtension` falls back to the shared host runtime (no per-plugin isolation).
+  - **Pi-style Agent Extensions (`nimojs/plugin/plugin`)**: `export default function (pi) { pi.registerTool(...); pi.registerCommand(...); pi.on(...); }`. Each plugin runs in its own runtime under a `PluginManifest` (capabilities, limits, hook allowlist) under `refc`, `orc` and `yrc`.
   - **moejs-style Hook Plugins**: `compile` / `compileTS` / `link` / `hook` / `RuntimePool` / `unmarshal`
 - **Built-in Sandbox Extensions**:
   - `nimojs/eventloop/eventloop`: `setTimeout`, `setInterval`, `setImmediate`, `clear*`, thread-safe `post()`.
