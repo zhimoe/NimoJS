@@ -55,16 +55,36 @@ let decoded = rt.unmarshal(res, TaskOut)
 echo decoded.message # Hello, niya
 ```
 
+## Threading & Sandbox Model
+
+- A `Runtime` is used by one thread at a time. `interrupt()` is safe from any
+  thread; `EventLoop.post()` queues work for the owning thread. `RuntimePool`
+  coordinates reuse across threads under `--mm:orc` / `--mm:yrc` (`refc` cannot
+  move Nim refs between threads).
+- Built-in prototypes are frozen by default. `disableDynamicCode` and
+  `maxDynamicSource` gate `eval` / `new Function`; `memoryLimit`, `maxStackBytes`
+  and `timeoutMs` bound each runtime.
+- `installWebApi` has no network access unless you supply `fetchHandler` or opt
+  into `enableDefaultHttp` (pair it with `allowUrl`). `installNode` confines all
+  paths to `rootDir`, blocks `..` / symlink escapes, is read-only unless
+  `allowWrite: true`, and inherits no host environment variables.
+
+See [docs/api.md](docs/api.md) for every `Options`, `WebApiOptions` and
+`NodeOptions` field.
+
 ## Running Tests
 
 ```sh
-nimble test       # yrc + orc
-nimble test_refc  # Nim's default refc collector
+nimble test        # yrc + orc
+nimble test_refc   # Nim's default refc collector
+nimble test_leaks  # QuickJS ENABLE_DUMPS + JS_ABORT_ON_LEAKS
 ```
 
 NimoJS supports `refc`, `orc` and `yrc`. The shared library task builds with
 `--mm:orc -d:useMalloc`; the flag is required when many foreign threads create
-runtimes concurrently.
+runtimes concurrently. `-d:nimojsDumpLeaks` compiles QuickJS with
+`ENABLE_DUMPS`; `tests/check_leaks.nim` then aborts on any object, string,
+atom or memory leak when a runtime is closed.
 
 ## Documentation & Examples
 

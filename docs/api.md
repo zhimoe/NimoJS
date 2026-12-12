@@ -34,6 +34,57 @@
 | `promiseResult(p)` | Inspect `(state, result, ok)` of a JS Promise. |
 | `rt.setPromiseRejectionTracker(cb)` | Track unhandled promise rejections (`prReject` / `prHandle`). |
 
+### Runtime Options
+`newRuntime(opts = Options())` accepts these fields (all optional):
+
+| Field | Default | Description |
+|---|---|---|
+| `mutableIntrinsics` | `false` | Built-in prototypes are frozen. Set `true` to allow monkey-patching `Object.prototype`, etc. |
+| `locale` | `""` | Reserved; currently unused. |
+| `importer` | `nil` | `Importer(resolve, initMeta)` for dynamic `import()` and `import.meta`. |
+| `maxDynamicSource` | `0` | When dynamic code is allowed, cap `eval` / `new Function` source length in UTF-16 code units (`0` = no cap). |
+| `disableDynamicCode` | `false` | Replace `eval` and `Function` with throwing stubs. |
+| `memoryLimit` | `0` | QuickJS heap limit in bytes (`0` = unlimited). Exceeding it raises `MemoryLimitError`. |
+| `maxStackBytes` | `0` | JS stack limit; `0` selects the 1 MiB default. Deep recursion raises `JsException`. |
+| `timeoutMs` | `0` | Wall-clock deadline per `eval`, `load` and `call` (`0` = none). Nested calls keep the tighter deadline. |
+
+Presets: `codeModeOptions()` = 32 MiB / 512 KiB stack / 5 s / dynamic code disabled;
+`pluginOptions()` = 64 MiB / 2 s. Both freeze intrinsics.
+
+`CompileOptions` carries `typeScript` and `stop`; `FunctionOptions` adds `async`
+and `generator`; `DecodeOptions` carries `maxBytes` (`maxDepth` is reserved).
+
+### Threading Model
+- A `Runtime` must be used by one thread at a time. `rt.interrupt(reason)` is
+  safe from any thread; call `rt.clearInterrupt()` from the owning thread before
+  reuse.
+- `RuntimePool.acquire` / `release` are lock-protected. Concurrent pool use is
+  supported under `--mm:orc` / `--mm:yrc`; `refc` cannot safely move a Nim ref
+  between threads, so the concurrent-pool test is skipped there. A runtime is
+  still never used by two threads simultaneously.
+- `EventLoop.post(cb)` is thread-safe and queues a host callback for `tick` /
+  `run` on the owning thread.
+- The C ABI locks its handle tables, so separate runtimes can be created and
+  freed from many foreign threads. Each runtime remains single-threaded.
+  Interrupting an already-freed handle is a no-op. Build the shared library with
+  `-d:useMalloc` (as `nimble build_lib` does) when many host threads create
+  runtimes concurrently.
+
+### Sandbox & Permission Model
+- **Dynamic code**: allowed by default; use `disableDynamicCode` or
+  `maxDynamicSource` for untrusted input.
+- **Built-ins**: prototypes are frozen unless `mutableIntrinsics: true`.
+- **Web APIs** (`installWebApi`): `fetch` is disabled unless a `fetchHandler` is
+  provided or `enableDefaultHttp: true` is set. Always combine default HTTP with
+  `allowUrl` for untrusted code. `maxResponseBytes`, `maxConsoleEntries` and
+  `maxConsoleBytes` bound responses and host console forwarding.
+- **Node modules** (`installNode`): every path is canonicalized inside `rootDir`;
+  `..` and symlink escapes fail with `EACCES`. Writes fail with `EROFS` unless
+  `allowWrite: true`; `allowHook` can veto individual operations. Host
+  environment variables are not inherited — pass an explicit `env` table.
+- **Plugins** (`newPluginHost`): `PluginHostOptions` gates webapi, event loop and
+  node modules globally; per-plugin capability scoping is on the roadmap.
+
 ### Data Conversion & Pool
 | Proc | Description |
 |---|---|
@@ -47,8 +98,9 @@
 | Proc / Type | Description |
 |---|---|
 | `rt.interrupt(reason)` / `rt.clearInterrupt()` | Thread-safe execution interruption. |
-| `rt.stats(): Stats` | Allocation bytes, peak bytes, instruction count, call count, memory limit hits. |
-| `rt.resetAllocation()` / `rt.releaseCallData()` | Reset per-request allocation budget. |
+| `rt.stats(): Stats` | Allocation bytes, peak bytes, call count, memory-limit hits. |
+| `rt.resetAllocation()` / `rt.releaseCallData()` | Run GC between requests / after a call. |
+| `rt.setDumpFlags(flags)` | Enable QuickJS dumps such as `JS_DUMP_LEAKS` / `JS_ABORT_ON_LEAKS`; requires building with `-d:nimojsDumpLeaks`. |
 | `SyntaxError` | Parse, early-error, or unsupported TypeScript construct error. |
 | `JsException` | Thrown JavaScript value (`thrown`, `errName`, `errMessage`, `jsStack`). |
 | `InterruptedError` / `MemoryLimitError` | Execution interrupted by host or memory limit exceeded. |

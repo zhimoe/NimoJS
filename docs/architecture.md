@@ -107,11 +107,11 @@ flowchart TB
 - [x] `bindings/python/__pycache__` 不应入库（当前无跟踪文件，`.gitignore` 已覆盖）。
 
 ### P2 平台与测试
-- [ ] CI 仅 ubuntu：补 macOS、Windows。
-- [ ] `qjs/quickjs.nim` 无 MSVC/MinGW 编译与链接分支。
-- [ ] 启用 `JS_SetDumpFlags(JS_DUMP_LEAKS)` 做泄漏断言。
-- [ ] 缺测试：超时、OOM、深递归、池污染、并发池、FFI 多线程（现有测试共 ~900 行）。
-- [ ] README/api 补 `Options` 全字段、线程模型（Runtime 非线程安全；仅 `interrupt()` 与 `EventLoop.post` 可跨线程）、node/fetch 权限模型。
+- [x] CI 仅 ubuntu：补 macOS、Windows（`ci.yml` 已改 ubuntu/macos/windows 矩阵，跑 yrc+orc、refc、泄漏断言和 FFI 构建；Unix 额外跑线程 FFI 检查。Windows 分支待首次 CI 实跑确认）。
+- [x] `qjs/quickjs.nim` 无 MSVC/MinGW 编译与链接分支（MSVC 用 `/I`、`/std:c11`、`/D_CRT_SECURE_NO_WARNINGS` 与 `kernel32.lib`；MinGW 用 `-I`、`-lkernel32`。CI 的 Windows job 使用 MinGW，MSVC 分支尚需额外的 vcc job 实跑确认）。
+- [x] 启用 `JS_SetDumpFlags(JS_DUMP_LEAKS)` 做泄漏断言（`-d:nimojsDumpLeaks` 打开 `ENABLE_DUMPS`；`nimble test_leaks` 在关闭每个 runtime 前设置 `JS_ABORT_ON_LEAKS`，泄漏即 abort；已用故意泄漏的 raw JSValue 做阳性对照）。
+- [x] 缺测试：超时、OOM、深递归、池污染、并发池、FFI 多线程（已补 OOM 与池污染；并发池在 orc/yrc 下跑 4 线程 acquire/release；FFI 多线程由 `tests/check_ffi_threads.py` 覆盖）。
+- [x] README/api 补 `Options` 全字段、线程模型（Runtime 非线程安全；仅 `interrupt()` 与 `EventLoop.post` 可跨线程）、node/fetch 权限模型（`docs/api.md` 增加 Runtime Options / Threading Model / Sandbox & Permission Model，README 增加摘要）。
 
 ### P3 功能缺口
 - [ ] CodeMode（见 §2，当前完全没有）。
@@ -124,3 +124,5 @@ flowchart TB
 - 放弃的旧稿设计：`JsSandbox` 专用类型、强制 `plugin.json`、强制 `--mm:orc`、chronos 依赖、`vendor/` 目录布局。
 - 内存管理：库支持 `refc` / `orc` / `yrc`；`nimble test` 固定跑 yrc+orc，`test_refc` 覆盖默认收集器。FFI 共享库单独使用 `--mm:orc -d:useMalloc`，以避开 Nim 线程本地分配器在多外语线程下的活锁。
 - 保留纯 Nim 解析器做 TS 擦除与模块元数据提取：QuickJS 模块 API 只能在校验/链接时报告依赖，无法做保留行列的类型擦除；静态 import/export 列表需要在求值前提供给 `link`/`Resolver`。解析器按“合法输入必须接受、非法输入只抛 `SyntaxError`、绝不越界”约束，`tests/test_syntax.nim` 用前缀/字节变异 fuzz 守住这条线。
+- 并发模型：`Runtime` 本身单线程；`RuntimePool` 的跨线程复用依赖 arc/orc/yrc 的 ref 模型，refc 不支持。池把 runtime 交给另一个线程复用前调用 `JS_UpdateStackTop`，否则 QuickJS 会拿创建线程的栈顶做溢出检查并误报 `RangeError`。
+- 泄漏诊断默认编译掉；`-d:nimojsDumpLeaks` 打开 QuickJS `ENABLE_DUMPS`，`JS_ABORT_ON_LEAKS` 让 CI 在对象/字符串/atom/内存泄漏时直接失败。

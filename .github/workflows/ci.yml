@@ -8,13 +8,27 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
         with:
           nim-version: '2.4.2'
-      - name: Run tests (yrc release)
-        run: nim c -d:release -r tests/test_all.nim
-      - name: Run tests (orc debug)
-        run: nim c --mm:orc -r tests/test_all.nim
+      - name: Test (yrc + orc)
+        run: nimble test
+      - name: Test (refc)
+        run: nimble test_refc
+      - name: Leak assertion (ENABLE_DUMPS)
+        run: nimble test_leaks
+      - name: Build FFI library
+        run: nimble build_lib
+      # Windows only builds here: loading the MinGW-built DLL from Python needs
+      # the MinGW runtime directory on the DLL search path.
+      - name: Threaded FFI check (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tests/check_ffi_threads.py

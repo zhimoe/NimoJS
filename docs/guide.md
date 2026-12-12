@@ -90,7 +90,7 @@ let rt = newRuntime(Options(
 
 - **Expose host functions**: `rt.setGlobal("name", proc(r: Runtime, thisVal: JsValue, args: openArray[JsValue]): JsValue = jsStr(r, "..."), length = 1)`; values are built with `jsStr(rt, ..)`, `jsNum(rt, ..)`, `newJsObject(rt)` and read with `.strVal`, `.numVal`, `.getProp(..)`
 - **JSON zero-friction interop**: `rt.parseJSON(str)`, `rt.appendJSON(val)`, `rt.fromJson(jsonNode)`, `rt.toJson(val)`, and `rt.unmarshal(val, MyNimStruct, DecodeOptions(maxBytes: ...))`.
-- **Concurrent execution**: A single `Runtime` is used by one thread at a time (except `interrupt` / `clearInterrupt`). Use `RuntimePool` to reuse pre-loaded runtimes across worker threads. See [examples/ts_plugin_pool.nim](../examples/ts_plugin_pool.nim).
+- **Concurrent execution**: A single `Runtime` is used by one thread at a time; only `interrupt()` may be called from another thread. Use `RuntimePool` to reuse pre-loaded runtimes across worker threads under `--mm:orc` / `--mm:yrc` (`refc` cannot move Nim refs between threads). See [examples/ts_plugin_pool.nim](../examples/ts_plugin_pool.nim).
 
 ---
 
