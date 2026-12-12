@@ -102,9 +102,9 @@ flowchart TB
 ### P1 结构
 - [x] `nimojs.nim` 859 行单文件，需拆分（已拆到 `core/{types,value,exception,module,runtime,json,pool,options}.nim`，顶层仅 re-export）。
 - [x] 嵌入的 JS 字符串（冻结、queueMicrotask、dynamic code、webapi/node）散在 Nim 源码里（已移到 `.js` 并用 `staticRead` 加载）。
-- [ ] 纯 Nim 解析器 ~3300 行仅用于依赖/导出提取与 TS 擦除：评估改用 QuickJS 模块 API，或补测试/模糊；`test_syntax.nim` 仅 74 行。
+- [x] 纯 Nim 解析器 ~3300 行仅用于依赖/导出提取与 TS 擦除：评估结论是保留（TS 擦除必须用它；静态 import/export 元数据要在求值前交给 `link`/`Resolver`，QuickJS 模块 API 做不到保留行列的擦除）。已把 `test_syntax.nim` 扩成表驱动元数据/语法用例 + 确定性 fuzz（所有前缀 + 3000 次字节变异，带 stop 预算），并修复 fuzz 暴露的非法 UTF-8 越界、`export function` 重载签名残留 `export`、`export default interface`/`export default abstract class` 解析这三个问题。
 - [x] `config.nims` 全局 `mm:yrc` 影响下游，应只对 tests 生效，并声明支持矩阵（已移除全局 yrc；`nimble test` 跑 yrc+orc，`test_refc` 覆盖 refc，README 声明三者均支持）。
-- [ ] `bindings/python/__pycache__` 不应入库。
+- [x] `bindings/python/__pycache__` 不应入库（当前无跟踪文件，`.gitignore` 已覆盖）。
 
 ### P2 平台与测试
 - [ ] CI 仅 ubuntu：补 macOS、Windows。
@@ -123,3 +123,4 @@ flowchart TB
 - 旧稿中保留采纳的思想：资源护栏、池熔断、`ExecResult` 结构化反馈、tools 桥、async IIFE 包装。
 - 放弃的旧稿设计：`JsSandbox` 专用类型、强制 `plugin.json`、强制 `--mm:orc`、chronos 依赖、`vendor/` 目录布局。
 - 内存管理：库支持 `refc` / `orc` / `yrc`；`nimble test` 固定跑 yrc+orc，`test_refc` 覆盖默认收集器。FFI 共享库单独使用 `--mm:orc -d:useMalloc`，以避开 Nim 线程本地分配器在多外语线程下的活锁。
+- 保留纯 Nim 解析器做 TS 擦除与模块元数据提取：QuickJS 模块 API 只能在校验/链接时报告依赖，无法做保留行列的类型擦除；静态 import/export 列表需要在求值前提供给 `link`/`Resolver`。解析器按“合法输入必须接受、非法输入只抛 `SyntaxError`、绝不越界”约束，`tests/test_syntax.nim` 用前缀/字节变异 fuzz 守住这条线。
