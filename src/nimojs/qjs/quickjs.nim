@@ -3,7 +3,7 @@
 import std/os
 
 const
-  qjsDir = currentSourcePath().parentDir() / "../../../vendor/quickjs-ng"
+  qjsDir = currentSourcePath().parentDir() / "quickjs-ng"
   bridgePath = currentSourcePath().parentDir() / "qjs_bridge.c"
 
 {.passC: "-I" & qjsDir.}
@@ -12,10 +12,10 @@ when defined(macosx) or defined(linux) or defined(bsd):
 when defined(linux):
   {.passL: "-lm -lpthread".}
 
-{.compile: "../../../vendor/quickjs-ng/quickjs.c".}
-{.compile: "../../../vendor/quickjs-ng/dtoa.c".}
-{.compile: "../../../vendor/quickjs-ng/libregexp.c".}
-{.compile: "../../../vendor/quickjs-ng/libunicode.c".}
+{.compile: "quickjs-ng/quickjs.c".}
+{.compile: "quickjs-ng/dtoa.c".}
+{.compile: "quickjs-ng/libregexp.c".}
+{.compile: "quickjs-ng/libunicode.c".}
 {.compile: "qjs_bridge.c".}
 
 type
