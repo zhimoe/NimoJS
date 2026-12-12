@@ -1,6 +1,6 @@
 # NimoJS Developer Guide
 
-NimoJS is a pure-Nim JavaScript & TypeScript runtime built for hosting isolated, fast, and resource-bounded plugins inside Nim applications (such as `niya`), as well as other languages via its C ABI shared library.
+NimoJS is a Nim JavaScript & TypeScript runtime built on a statically embedded **QuickJS-NG** core, for hosting isolated, fast, and resource-bounded plugins inside Nim applications (such as `niya`), as well as other languages via its C ABI shared library.
 
 ---
 
@@ -9,19 +9,18 @@ NimoJS is a pure-Nim JavaScript & TypeScript runtime built for hosting isolated,
 ```
 Source (JS / TS)
    │
-   ▼  syntax/ (lexer.nim, parser.nim — strips TS types in-place)
-  AST
+   ▼  syntax/ + ts/strip.nim — parses TS, blanks type spans (line/col preserved)
+Plain JS source
    │
-   ▼  compiler/ (compiler.nim — scopes, hoisting, closures, classes, modules)
-Register Bytecode (bytecode/opcodes.nim)
+   ▼  qjs/ — vendored QuickJS-NG (C99) compiled in via {.compile.}, thin C bridge
+QuickJS-NG Runtime (ES2024+, JS_SetMemoryLimit, interrupt flag, microtask queue)
    │
-   ▼  engine/ (vm.nim, value.nim, realm.nim, builtins_*.nim, regexp.nim, bigint.nim)
-Runtime Execution (isolated Realm, microtasks, interrupt & memory accounting)
-   │
-   ├── eventloop/  (setTimeout, setInterval, setImmediate, thread-safe post)
-   ├── webapi/     (console, URL, Headers, Request, Response, fetch, Streams, AbortController, crypto)
-   ├── node/       (sandboxed node:fs, node:fs/promises, node:buffer, node:path)
-   └── ffi/        (C ABI shared library -> Python, C, Rust, Go, etc.)
+   ├── nimojs.nim     Runtime / Module / Hook / RuntimePool / JSON interop
+   ├── eventloop/     setTimeout, setInterval, setImmediate, thread-safe post
+   ├── webapi/        console, URL, Headers, Request, Response, fetch, Streams, crypto
+   ├── node/          sandboxed node:fs, node:fs/promises, node:buffer, node:path, node:process
+   ├── plugin/        Pi-style extension host (registerTool / registerCommand / on)
+   └── ffi/           C ABI shared library -> Python, C, Rust, Go
 ```
 
 ---
@@ -89,7 +88,7 @@ let rt = newRuntime(Options(
 
 ## 3. Host Interop & Runtime Pools
 
-- **Expose host functions**: `rt.setGlobal("name", proc(r: Realm, thisVal: JsValue, args: openArray[JsValue]): JsValue = ...)`
+- **Expose host functions**: `rt.setGlobal("name", proc(r: Runtime, thisVal: JsValue, args: openArray[JsValue]): JsValue = jsStr(r, "..."), length = 1)`; values are built with `jsStr(rt, ..)`, `jsNum(rt, ..)`, `newJsObject(rt)` and read with `.strVal`, `.numVal`, `.getProp(..)`
 - **JSON zero-friction interop**: `rt.parseJSON(str)`, `rt.appendJSON(val)`, `rt.fromJson(jsonNode)`, `rt.toJson(val)`, and `rt.unmarshal(val, MyNimStruct, DecodeOptions(maxBytes: ...))`.
 - **Concurrent execution**: A single `Runtime` is used by one thread at a time (except `interrupt` / `clearInterrupt`). Use `RuntimePool` to reuse pre-loaded runtimes across worker threads. See [examples/ts_plugin_pool.nim](../examples/ts_plugin_pool.nim).
 
@@ -134,3 +133,25 @@ with Runtime(memory_limit=8 * 1024 * 1024, webapi=True) as rt:
 ```
 
 See [examples/python_demo.py](../examples/python_demo.py) for a full runnable demo including multi-threaded timeout interrupts.
+
+
+---
+
+## 7. Pi-style & moejs-style Plugins (`nimojs/plugin/plugin`)
+
+```nim
+import nimojs/plugin/plugin
+
+let host = newPluginHost(PluginHostOptions(enableWebApi: true, enableEventLoop: true, enableNode: true,
+  nodeOpts: NodeOptions(rootDir: workspace, allowWrite: false)))
+host.loadExtension("ext.ts", source, isTypeScript = true)   # or loadExtensionFile(path)
+echo host.callTool("word_count", %*{"file": "README.md"})
+echo host.callCommand("ping", "hi")
+discard host.emitEvent("before_tool_call", %*{"tool": "bash"})
+```
+
+An extension is an ES module whose `default` export receives the `pi` API object:
+`pi.registerTool({name, label, description, parameters, execute})`, `pi.registerCommand(name, {description, handler})`, `pi.on(event, cb)`.
+moejs-style plugins (named exports called via `compile` + `hook`) work unchanged. Adapting a plugin to niya is therefore mostly: swap Pi runtime-only imports for the `node:*` modules NimoJS provides, or register extra host modules with `rt.registerSyntheticModule("niya:foo", obj)`.
+
+**Not supported (QuickJS-NG limits / by design):** `enum`/`namespace`/parameter properties in TS, real `node:child_process`/`net`, native addons. Add what a plugin needs through synthetic host modules.

@@ -28,7 +28,8 @@
 | `rt.callFunction(fn, thisVal, args...): JsValue` | Call any JS function value. |
 | `rt.has(h: Hook): bool` | Check if a hook resolves to a callable function. |
 | `rt.exportVal(name): JsValue` | Read a live exported value from the loaded module. |
-| `rt.setGlobal(name, val / fn / jsonNode)` | Install a global variable or native function. |
+| `rt.setGlobal(name, val / fn / jsonNode)` | Install a global variable or native function (`proc(r: Runtime, this: JsValue, args)`). |
+| `rt.registerSyntheticModule(spec, obj)` | Expose a host object as an importable module (e.g. `niya:tools`). |
 | `rt.newPromise()` | Create `(promise, resolve, reject)` for host-settled promises. |
 | `promiseResult(p)` | Inspect `(state, result, ok)` of a JS Promise. |
 | `rt.setPromiseRejectionTracker(cb)` | Track unhandled promise rejections (`prReject` / `prHandle`). |
@@ -59,3 +60,5 @@
 - `nimojs/webapi/webapi`: `installWebApi(rt, WebApiOptions)`.
 - `nimojs/node/node`: `installNode(rt, NodeOptions): Resolver`.
 - `nimojs/ffi/capi`: C ABI shared library (`include/nimojs.h`, `bindings/python/nimojs.py`).
+
+- `nimojs/plugin/plugin`: `newPluginHost`, `loadExtension`, `loadExtensionFile`, `callTool`, `callCommand`, `emitEvent` (Pi-style extensions).
