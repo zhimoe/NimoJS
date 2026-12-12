@@ -92,6 +92,7 @@ type
     tainted*: bool           ## set after timeout/interrupt/OOM; a tainted runtime must not be reused
     liveLock: Lock
     live: HashSet[pointer]   ## addresses of live JsValueObj owned by this runtime
+    reasonLock: Lock         ## guards interruptReason across foreign interrupt() calls
 
   Runtime* = ref RuntimeObj
 
@@ -113,9 +114,20 @@ proc `=destroy`*(v: var JsValueObj) =
       v.rtp = nil
     release(rt.liveLock)
 
-proc initLiveTracking*(rt: Runtime) =
+proc initRuntimeState*(rt: Runtime) =
   initLock(rt.liveLock)
   rt.live = initHashSet[pointer]()
+  initLock(rt.reasonLock)
+
+proc setInterruptReason*(rt: Runtime, reason: string) =
+  acquire(rt.reasonLock)
+  rt.interruptReason = reason
+  release(rt.reasonLock)
+
+proc getInterruptReason*(rt: Runtime): string =
+  acquire(rt.reasonLock)
+  result = rt.interruptReason
+  release(rt.reasonLock)
 
 proc trackLive*(rt: Runtime, v: pointer) =
   acquire(rt.liveLock)

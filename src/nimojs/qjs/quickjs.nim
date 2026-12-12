@@ -6,11 +6,31 @@ const
   qjsDir = currentSourcePath().parentDir() / "quickjs-ng"
   bridgePath = currentSourcePath().parentDir() / "qjs_bridge.c"
 
-{.passC: "-I" & qjsDir.}
+when defined(vcc):
+  {.passC: "/I" & qjsDir.}
+  {.passC: "/std:c11".}
+  {.passC: "/D_CRT_SECURE_NO_WARNINGS".}
+else:
+  {.passC: "-I" & qjsDir.}
 when defined(macosx) or defined(linux) or defined(bsd):
   {.passC: "-D_GNU_SOURCE".}
 when defined(linux):
   {.passL: "-lm -lpthread".}
+elif defined(windows):
+  # QuickJS uses the Win32 CRT (_beginthread) and kernel32 (GetSystemTime);
+  # both are linked by default, kept explicit here for MinGW/MSVC builds.
+  when defined(vcc):
+    {.passL: "kernel32.lib".}
+  else:
+    {.passL: "-lkernel32".}
+
+# QuickJS leak/object dumps are compiled out by default. `-d:nimojsDumpLeaks`
+# enables them for tests and debugging (JS_DUMP_LEAKS / JS_ABORT_ON_LEAKS).
+when defined(nimojsDumpLeaks):
+  when defined(vcc):
+    {.passC: "/DENABLE_DUMPS".}
+  else:
+    {.passC: "-DENABLE_DUMPS".}
 
 {.compile: "quickjs-ng/quickjs.c".}
 {.compile: "quickjs-ng/dtoa.c".}
@@ -46,12 +66,16 @@ const
   JS_PROMISE_FULFILLED* = 1.cint
   JS_PROMISE_REJECTED* = 2.cint
 
+  JS_DUMP_LEAKS* = 0x4000'u64
+  JS_ABORT_ON_LEAKS* = 0x10C000'u64  ## enables leak dumps and aborts on leaks (testing)
+
 # Runtime & Context lifecycle
 {.push header: "quickjs.h", cdecl.}
 proc JS_NewRuntime*(): JSRuntime {.importc.}
 proc JS_FreeRuntime*(rt: JSRuntime) {.importc.}
 proc JS_SetMemoryLimit*(rt: JSRuntime, limit: csize_t) {.importc.}
 proc JS_SetMaxStackSize*(rt: JSRuntime, stackSize: csize_t) {.importc.}
+proc JS_UpdateStackTop*(rt: JSRuntime) {.importc.}
 proc JS_RunGC*(rt: JSRuntime) {.importc.}
 proc JS_SetCanBlock*(rt: JSRuntime, canBlock: bool) {.importc.}
 proc JS_NewContext*(rt: JSRuntime): JSContext {.importc.}
@@ -61,6 +85,7 @@ proc JS_SetContextOpaque*(ctx: JSContext, opaque: pointer) {.importc.}
 proc JS_GetContextOpaque*(ctx: JSContext): pointer {.importc.}
 proc JS_SetModuleLoaderFunc*(rt: JSRuntime, norm: JSModuleNormalizeFunc, loader: JSModuleLoaderFunc, opaque: pointer) {.importc.}
 proc JS_SetHostPromiseRejectionTracker*(rt: JSRuntime, cb: JSHostPromiseRejectionTracker, opaque: pointer) {.importc.}
+proc JS_SetDumpFlags*(rt: JSRuntime, flags: uint64) {.importc.}
 
 # Eval, Call, Objects, Exceptions
 proc JS_Eval*(ctx: JSContext, input: cstring, inputLen: csize_t, filename: cstring, evalFlags: cint): RawJSValue {.importc.}

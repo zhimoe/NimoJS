@@ -32,16 +32,17 @@ proc checkException*(rt: Runtime, val: RawJSValue) =
     errMsg = toNimString(ctx, exc)
 
   # Map interrupt & memory limit errors
+  let interruptReason = rt.getInterruptReason()
   if rt.interruptFlag != nil and nqjs_take_expired(rt.interruptFlag) != 0:
     rt.tainted = true
     raise newInterruptedError("timeout", errStack)
   if rt.interruptFlag != nil and rt.interruptFlag[] != 0:
-    let reason = if rt.interruptReason.len > 0: rt.interruptReason else: "interrupted"
+    let reason = if interruptReason.len > 0: interruptReason else: "interrupted"
     rt.tainted = true
     raise newInterruptedError(reason, errStack)
   let lowMsg = errMsg.toLowerAscii()
   if "interrupted" in lowMsg:
-    let reason = if rt.interruptReason.len > 0: rt.interruptReason else: "interrupted"
+    let reason = if interruptReason.len > 0: interruptReason else: "interrupted"
     rt.tainted = true
     raise newInterruptedError(reason, errStack)
   if "out of memory" in lowMsg or (rt.opts.memoryLimit > 0 and errName == "" and (errMsg == "null" or errMsg == "")):

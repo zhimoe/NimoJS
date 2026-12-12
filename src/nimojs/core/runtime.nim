@@ -213,7 +213,7 @@ proc newRuntime*(opts = Options()): Runtime =
     interruptFlag: flagPtr,
     nextCbId: 1
   )
-  result.initLiveTracking()
+  result.initRuntimeState()
   JS_SetContextOpaque(qctx, cast[pointer](result))
   nqjs_set_module_loader(qrt, cast[pointer](qjsModuleNormalize), cast[pointer](qjsModuleLoader), cast[pointer](result))
   JS_SetHostPromiseRejectionTracker(qrt, qjsPromiseRejectionTracker, cast[pointer](result))
@@ -235,6 +235,12 @@ proc newRuntime*(opts = Options()): Runtime =
     let fr = JS_Eval(qctx, freezeIntrinsicsJs.cstring, csize_t(freezeIntrinsicsJs.len), "<init>", JS_EVAL_TYPE_GLOBAL)
     nqjs_free_value(qctx, fr)
 
+proc updateStackTop*(rt: Runtime) =
+  ## Refresh QuickJS's stack base for the calling thread. A runtime reused on a
+  ## different thread (RuntimePool.acquire) must do this or stack-limit checks
+  ## compare against the creating thread's stack and report a false overflow.
+  if rt.qjsRt != nil: JS_UpdateStackTop(rt.qjsRt)
+
 proc stats*(rt: Runtime): Stats =
   result = rt.statsObj
   if rt.qjsRt != nil:
@@ -250,20 +256,25 @@ proc releaseCallData*(rt: Runtime) =
 
 proc interrupt*(rt: Runtime, reason = "interrupted") =
   ## Thread-safe: may be called from any thread.
-  rt.interruptReason = reason
+  rt.setInterruptReason(reason)
   if rt.interruptFlag != nil:
     rt.interruptFlag[] = 1
 
 proc clearInterrupt*(rt: Runtime) =
   if rt.interruptFlag != nil:
     rt.interruptFlag[] = 0
-  rt.interruptReason = ""
+  rt.setInterruptReason("")
 
 proc globalObject*(rt: Runtime): JsValue =
   wrapOwned(rt, JS_GetGlobalObject(rt.qjsCtx))
 
 proc registerSyntheticModule*(rt: Runtime, specifier: string, exportsObj: JsValue) =
   rt.syntheticModules[specifier] = exportsObj
+
+proc setDumpFlags*(rt: Runtime, flags: uint64) =
+  ## Enables QuickJS runtime dumps (e.g. `JS_DUMP_LEAKS`). Dump output is only
+  ## compiled in when the library is built with `-d:nimojsDumpLeaks`.
+  if rt.qjsRt != nil: JS_SetDumpFlags(rt.qjsRt, flags)
 
 # ---------------------------------------------------------------------------
 # Execution: Eval, RunScript, Load, Call, CallFunction, Export

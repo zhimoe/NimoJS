@@ -14,4 +14,5 @@ export errors.NimoJsError, errors.InterruptedError, errors.MemoryLimitError,
        errors.ResolveError, errors.HookNotFoundError, errors.NotCallableError,
        errors.ForeignObjectError, errors.ModulePendingError, errors.TooDeepError,
        errors.TooLargeError, errors.InternalError
-export quickjs.RawJSValue, quickjs.JSContext, quickjs.JSRuntime, quickjs.JSModuleDef
+export quickjs.RawJSValue, quickjs.JSContext, quickjs.JSRuntime, quickjs.JSModuleDef,
+       quickjs.JS_DUMP_LEAKS, quickjs.JS_ABORT_ON_LEAKS

@@ -26,6 +26,7 @@ proc acquire*(pool: RuntimePool): Runtime =
   if pool.idle.len > 0:
     result = pool.idle.pop()
     release(pool.lock)
+    result.updateStackTop()
     return result
   release(pool.lock)
   result = newRuntime(pool.opts)
