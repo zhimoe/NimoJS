@@ -15,6 +15,9 @@ task test, "Run the full NimoJS test suite under yrc and orc":
 task test_refc, "Run the full NimoJS test suite under refc (Nim's default)":
   exec "nim c -r --mm:refc tests/test_all.nim"
 
+task test_leaks, "Assert no QuickJS object/string/atom/memory leaks (ENABLE_DUMPS)":
+  exec "nim c -r -d:nimojsDumpLeaks --mm:orc tests/check_leaks.nim"
+
 task build_lib, "Build C ABI shared library (libnimojs.dylib / .so / .dll) for Python/C/FFI":
   # -d:useMalloc: Nim's thread-local allocator livelocks when many foreign (e.g. Python) threads
   # create runtimes concurrently; the system malloc does not.

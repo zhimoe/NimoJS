@@ -18,6 +18,13 @@ suite "resource limits":
       discard rt.call(m.hook("spin"))
     check rt.call(m.hook("ok")).intVal == 7
 
+  test "memoryLimit raises MemoryLimitError and taints the runtime":
+    let rt = newRuntime(Options(memoryLimit: 2 * 1024 * 1024, timeoutMs: 3000))
+    defer: rt.close()
+    expect MemoryLimitError:
+      discard rt.eval("let a = []; for (;;) a.push('x'.repeat(10000));")
+    check rt.tainted
+
   test "maxStackBytes bounds recursion":
     let rt = newRuntime(Options(maxStackBytes: 64 * 1024))
     defer: rt.close()
@@ -87,6 +94,18 @@ suite "runtime pool":
     check b != a
     check b.call(Hook(exportName: "bump")).intVal == 1
     pool.release(b)
+
+  test "OOM runtime is discarded, not reused":
+    let pool = newRuntimePool(
+      compile("p.js", "export function blow(){ let a=[]; for(;;) a.push('x'.repeat(10000)); }"),
+      opts = Options(memoryLimit: 2 * 1024 * 1024, timeoutMs: 3000))
+    let a = pool.acquire()
+    expect MemoryLimitError:
+      discard a.call(Hook(exportName: "blow"))
+    check a.tainted
+    pool.release(a)
+    check a.closed
+    check pool.discarded == 1
 
   test "memory high-water mark discards fat runtimes":
     let pool = newRuntimePool(compile("p.js", "export function f(){ globalThis.x = new Array(200000).fill(1) }"),

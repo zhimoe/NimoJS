@@ -1,4 +1,5 @@
 tests/test_all
+tests/check_leaks
 examples/basic_eval
 examples/ts_plugin_pool
 examples/modules_and_node_fs
