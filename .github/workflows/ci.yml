@@ -45,10 +45,15 @@ jobs:
             Test-Path (Join-Path $_ 'libwinpthread-1.dll')
           } | Select-Object -First 1
           if ($null -ne $runtimeDir) {
-            Write-Host "Adding $runtimeDir to PATH for MinGW runtime DLLs"
+            Write-Host "Adding $runtimeDir for MinGW runtime DLLs"
             $env:PATH = "$runtimeDir;$env:PATH"
+            $env:NIMOJS_DLL_DIRS = $runtimeDir
           } else {
             Write-Host "No MinGW runtime directory found; trying the DLL as-is"
+          }
+          $objdump = Join-Path (Split-Path (Get-Command gcc.exe).Source) 'objdump.exe'
+          if (Test-Path $objdump) {
+            & $objdump -p nimojs.dll | Select-String 'DLL Name' | Write-Host
           }
           python tests/check_ffi_threads.py
 

@@ -115,8 +115,9 @@ runtimes concurrently. `-d:nimojsDumpLeaks` compiles QuickJS with
 `ENABLE_DUMPS`; `tests/check_leaks.nim` then aborts on any object, string,
 atom or memory leak when a runtime is closed.
 
-On Windows, `nimble build_lib` produces `nimojs.dll` for the Python/C FFI;
-put the MinGW runtime directory on `PATH` when loading a MinGW-built DLL, or
+On Windows, `nimble build_lib` produces `nimojs.dll` for the Python/C FFI.
+For a MinGW-built DLL, point `NIMOJS_DLL_DIRS` at the MinGW runtime directory
+(or put it on `PATH`) before importing `bindings/python/nimojs.py`; alternatively
 build with `NIMOJS_CC=vcc nimble build_lib`. Under MSVC use `nimble test_orc`,
 `nimble test_refc` and `nimble test_leaks_orc`: Nim 2.4.2's yrc runtime does not
 compile with MSVC, so yrc is covered by the MinGW job. CI runs both toolchains.

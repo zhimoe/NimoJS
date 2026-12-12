@@ -33,6 +33,25 @@ def _load_library(lib_path: str | os.PathLike[str] | None = None) -> ctypes.CDLL
             candidate = repo_root / _default_lib_name()
             lib_path = str(candidate if candidate.exists() else _default_lib_name())
 
+    if os.name == "nt":
+        # Since Python 3.8 the Windows loader ignores PATH for dependent DLLs.
+        # Let callers point at the MinGW runtime directory (and include the
+        # loaded DLL's own directory).
+        search_dirs: list[str] = []
+        env_dirs = os.environ.get("NIMOJS_DLL_DIRS", "")
+        if env_dirs:
+            search_dirs.extend(p for p in env_dirs.split(os.pathsep) if p)
+        if hasattr(os, "add_dll_directory"):
+            try:
+                search_dirs.append(str(Path(lib_path).resolve().parent))
+            except OSError:
+                pass
+            for directory in search_dirs:
+                try:
+                    os.add_dll_directory(directory)
+                except OSError:
+                    pass
+
     lib = ctypes.CDLL(str(lib_path))
 
     lib.nimojs_init.argtypes = []

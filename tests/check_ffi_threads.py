@@ -1,8 +1,9 @@
 """FFI regression: concurrent create/free/interrupt from many threads, interrupt of a spinning script.
 
 The Python wrapper looks for libnimojs.dylib / libnimojs.so / nimojs.dll in the
-repository root, or at NIMOJS_LIB. On Windows, put the MinGW runtime directory
-(libgcc_s_seh-1.dll, libwinpthread-1.dll) on PATH, or build the DLL with MSVC.
+repository root, or at NIMOJS_LIB. On Windows, set NIMOJS_DLL_DIRS to the MinGW
+runtime directory (libgcc_s_seh-1.dll, libwinpthread-1.dll), or build the DLL
+with MSVC.
 
 Usage: NIMOJS_LIB=/path/to/libnimojs.<ext> python tests/check_ffi_threads.py
 """
