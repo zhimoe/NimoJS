@@ -37,6 +37,7 @@ type
 
   JsValueObj* = object
     rt*: Runtime
+    rtp: pointer             ## same runtime as `rt`, as a plain pointer for =destroy (see below)
     raw*: RawJSValue
 
   JsValue* = ref JsValueObj
@@ -92,7 +93,7 @@ type
     maxBytes*: int
     maxDepth*: int
 
-  Runtime* = ref object
+  RuntimeObj* = object
     id*: uint64
     qjsRt*: JSRuntime
     qjsCtx*: JSContext
@@ -112,6 +113,8 @@ type
     liveLock: Lock
     live: HashSet[pointer]   ## addresses of live JsValueObj owned by this runtime
 
+  Runtime* = ref RuntimeObj
+
 var gNextRtId {.global.}: Atomic[uint64]
 var gDispatchInstalled {.global.}: Atomic[bool]
 
@@ -120,14 +123,17 @@ var gDispatchInstalled {.global.}: Atomic[bool]
 # ---------------------------------------------------------------------------
 
 proc `=destroy`*(v: var JsValueObj) =
-  let rt = v.rt
-  if rt != nil:
+  # NOTE: under --mm:yrc the collector may already have cleared ref fields (`v.rt`) when this
+  # hook runs, so the runtime is reached through the plain pointer `rtp`.
+  let rtp = v.rtp
+  if rtp != nil:
+    let rt = cast[ptr RuntimeObj](rtp)  # plain pointer: no refcount traffic inside =destroy
     acquire(rt.liveLock)
-    # `close()` detaches every live value (sets v.rt = nil) under this same lock.
-    if v.rt != nil and not rt.closed and rt.qjsRt != nil:
+    # `close()` detaches every live value (sets v.rtp = nil) under this same lock.
+    if v.rtp != nil and not rt.closed and rt.qjsRt != nil:
       nqjs_free_value_rt(rt.qjsRt, v.raw)
       rt.live.excl(cast[pointer](addr v))
-      v.rt = nil
+      v.rtp = nil
     release(rt.liveLock)
 
 proc track(rt: Runtime, v: JsValue): JsValue =
@@ -138,11 +144,11 @@ proc track(rt: Runtime, v: JsValue): JsValue =
 
 proc wrapOwned*(rt: Runtime, raw: RawJSValue): JsValue =
   ## Takes ownership of a JSValue (caller must NOT free `raw`).
-  rt.track(JsValue(rt: rt, raw: raw))
+  rt.track(JsValue(rt: rt, rtp: cast[pointer](rt), raw: raw))
 
 proc wrapDup*(rt: Runtime, raw: RawJSValue): JsValue =
   ## Duplicates `raw` and returns an owned JsValue.
-  rt.track(JsValue(rt: rt, raw: nqjs_dup_value(rt.qjsCtx, raw)))
+  rt.track(JsValue(rt: rt, rtp: cast[pointer](rt), raw: nqjs_dup_value(rt.qjsCtx, raw)))
 
 # ---------------------------------------------------------------------------
 # Value constructors & predicates
@@ -536,6 +542,7 @@ proc close*(rt: Runtime) =
     nqjs_free_value_rt(rt.qjsRt, o.raw)
     o.raw = nqjs_undefined()
     o.rt = nil
+    o.rtp = nil
   rt.live.clear()
   rt.closed = true
   release(rt.liveLock)
