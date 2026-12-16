@@ -11,6 +11,7 @@ proc checkException*(rt: Runtime, val: RawJSValue) =
   let ctx = rt.qjsCtx
   let exc = JS_GetException(ctx)
   defer: nqjs_free_value(ctx, exc)
+  let thrownVal = wrapOwned(rt, nqjs_dup_value(ctx, exc))
 
   var errName = "Error"
   var errMsg = ""
@@ -58,4 +59,5 @@ proc checkException*(rt: Runtime, val: RawJSValue) =
   ex.errName = errName
   ex.errMessage = errMsg
   ex.jsStack = if errStack.len > 0: fullMsg & "\n" & errStack else: fullMsg
+  ex.thrown = thrownVal
   raise ex

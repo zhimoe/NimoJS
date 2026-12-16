@@ -23,10 +23,34 @@ type
     calls*: int64
     memoryLimitHits*: int64
 
-  JsException* = object of NimoJsError
-    errName*: string
-    errMessage*: string
-    jsStack*: string
+  MemoryUsage* = object
+    ## Detailed QuickJS heap accounting (`JSMemoryUsage`).
+    mallocSize*: int64
+    mallocLimit*: int64
+    memoryUsedSize*: int64
+    mallocCount*: int64
+    memoryUsedCount*: int64
+    atomCount*: int64
+    atomSize*: int64
+    strCount*: int64
+    strSize*: int64
+    objCount*: int64
+    objSize*: int64
+    propCount*: int64
+    propSize*: int64
+    shapeCount*: int64
+    shapeSize*: int64
+    jsFuncCount*: int64
+    jsFuncSize*: int64
+    jsFuncCodeSize*: int64
+    jsFuncPc2lineCount*: int64
+    jsFuncPc2lineSize*: int64
+    cFuncCount*: int64
+    arrayCount*: int64
+    fastArrayCount*: int64
+    fastArrayElements*: int64
+    binaryObjectCount*: int64
+    binaryObjectSize*: int64
 
   LiveNode = object
     ## Manually allocated list node for a live JsValue. `=destroy` only touches
@@ -51,6 +75,18 @@ type
   JsValue* = ref JsValueObj
   Value* = JsValue
 
+  JsException* = object of NimoJsError
+    errName*: string
+    errMessage*: string
+    jsStack*: string
+    thrown*: JsValue   ## the thrown JavaScript value (detached to undefined after close)
+
+  HostClass* = ref object
+    ## A QuickJS custom class with opaque native data and an optional finalizer.
+    classId*: uint32
+    name*: string
+    proto*: JsValue
+
   NativeFunc* = proc(rt: Runtime, thisVal: JsValue, args: openArray[JsValue]): JsValue {.closure.}
 
   Resolver* = proc(referrerName: string, specifier: string): Module {.closure.}
@@ -68,6 +104,7 @@ type
     memoryLimit*: int64
     maxStackBytes*: int      ## 0 = default (1 MiB)
     timeoutMs*: int64        ## per eval/call wall-clock limit; 0 = none
+    gcThreshold*: int64      ## GC threshold in bytes; 0 = QuickJS default
 
   Module* = ref object
     nameStr*: string
@@ -83,10 +120,12 @@ type
   Script* = ref object
     name*: string
     jsSource*: string
+    strict*: bool
 
   Hook* = object
     exportName*: string
     members*: seq[string]
+    module*: string   ## owning module name; empty = resolve against the latest loaded module
 
   RuntimeObj* = object
     id*: uint64
@@ -98,7 +137,9 @@ type
     nextCbId*: int64
     callbacks*: Table[int64, NativeFunc]
     loadedMod*: Module
-    modNamespace*: RawJSValue  ## module namespace; raw to avoid a Runtime<->JsValue cycle
+    modNamespace*: RawJSValue  ## latest module namespace; raw to avoid a Runtime<->JsValue cycle
+    moduleNamespaces*: Table[string, RawJSValue] ## every loaded module namespace
+    hostClassFinalizers*: Table[uint32, proc(p: pointer) {.closure.}]
     moduleMap*: Table[string, Module]
     syntheticModules*: Table[string, RawJSValue]
     rejectionTracker*: proc(p: JsValue, op: PromiseRejectionOp) {.closure.}

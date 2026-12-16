@@ -9,6 +9,7 @@ import ./types
 type
   CompileOptions* = object
     typeScript*: bool
+    strict*: bool
     stop*: StopProc
 
   FunctionOptions* = object
@@ -39,7 +40,7 @@ proc compileTS*(name, source: string): Module =
 
 proc compileScriptWith*(name, source: string, opts = CompileOptions()): Script =
   let sr = stripAndAnalyze(name, source, isModule = false, isTypeScript = opts.typeScript, stop = opts.stop)
-  Script(name: name, jsSource: sr.jsCode)
+  Script(name: name, jsSource: sr.jsCode, strict: opts.strict)
 
 proc compileScript*(name, source: string): Script =
   compileScriptWith(name, source, CompileOptions())
@@ -103,4 +104,4 @@ proc hook*(m: Module, exportName: string, members: varargs[string]): Hook =
     raise newException(HookNotFoundError, "nimojs: hook not found")
   if exportName notin m.exports():
     raise newException(HookNotFoundError, "nimojs: hook not found: " & exportName)
-  Hook(exportName: exportName, members: @members)
+  Hook(exportName: exportName, members: @members, module: m.nameStr)

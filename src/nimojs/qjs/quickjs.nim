@@ -60,6 +60,7 @@ const
   JS_EVAL_TYPE_MODULE* = 1.cint
   JS_EVAL_FLAG_STRICT* = (1 shl 3).cint
   JS_EVAL_FLAG_COMPILE_ONLY* = (1 shl 5).cint
+  JS_EVAL_FLAG_BACKTRACE_BARRIER* = (1 shl 6).cint
   JS_EVAL_FLAG_ASYNC* = (1 shl 7).cint
 
   JS_PROMISE_PENDING* = 0.cint
@@ -71,6 +72,44 @@ const
 
   JS_PROP_CONFIGURABLE* = 1.cint
   JS_PROP_WRITABLE* = 2.cint
+  JS_PROP_ENUMERABLE* = 4.cint
+  JS_PROP_C_W_E* = 7.cint
+  JS_PROP_HAS_CONFIGURABLE* = (1 shl 8).cint
+  JS_PROP_HAS_WRITABLE* = (1 shl 9).cint
+  JS_PROP_HAS_ENUMERABLE* = (1 shl 10).cint
+  JS_PROP_HAS_GET* = (1 shl 11).cint
+  JS_PROP_HAS_SET* = (1 shl 12).cint
+  JS_PROP_HAS_VALUE* = (1 shl 13).cint
+  JS_PROP_THROW* = (1 shl 14).cint
+
+  JS_GPN_STRING_MASK* = (1 shl 0).cint
+  JS_GPN_SYMBOL_MASK* = (1 shl 1).cint
+  JS_GPN_PRIVATE_MASK* = (1 shl 2).cint
+  JS_GPN_ENUM_ONLY* = (1 shl 4).cint
+  JS_GPN_SET_ENUM* = (1 shl 5).cint
+
+  JS_WRITE_OBJ_BYTECODE* = (1 shl 0).cint
+  JS_WRITE_OBJ_SAB* = (1 shl 2).cint
+  JS_WRITE_OBJ_REFERENCE* = (1 shl 3).cint
+  JS_WRITE_OBJ_STRIP_SOURCE* = (1 shl 4).cint
+  JS_WRITE_OBJ_STRIP_DEBUG* = (1 shl 5).cint
+
+  JS_READ_OBJ_BYTECODE* = (1 shl 0).cint
+  JS_READ_OBJ_SAB* = (1 shl 2).cint
+  JS_READ_OBJ_REFERENCE* = (1 shl 3).cint
+
+  JS_TYPED_ARRAY_UINT8C* = 0.cint
+  JS_TYPED_ARRAY_INT8* = 1.cint
+  JS_TYPED_ARRAY_UINT8* = 2.cint
+  JS_TYPED_ARRAY_INT16* = 3.cint
+  JS_TYPED_ARRAY_UINT16* = 4.cint
+  JS_TYPED_ARRAY_INT32* = 5.cint
+  JS_TYPED_ARRAY_UINT32* = 6.cint
+  JS_TYPED_ARRAY_BIG_INT64* = 7.cint
+  JS_TYPED_ARRAY_BIG_UINT64* = 8.cint
+  JS_TYPED_ARRAY_FLOAT16* = 9.cint
+  JS_TYPED_ARRAY_FLOAT32* = 10.cint
+  JS_TYPED_ARRAY_FLOAT64* = 11.cint
 
 # Runtime & Context lifecycle
 {.push header: "quickjs.h", cdecl.}
@@ -89,6 +128,15 @@ proc JS_GetContextOpaque*(ctx: JSContext): pointer {.importc.}
 proc JS_SetModuleLoaderFunc*(rt: JSRuntime, norm: JSModuleNormalizeFunc, loader: JSModuleLoaderFunc, opaque: pointer) {.importc.}
 proc JS_SetHostPromiseRejectionTracker*(rt: JSRuntime, cb: JSHostPromiseRejectionTracker, opaque: pointer) {.importc.}
 proc JS_SetDumpFlags*(rt: JSRuntime, flags: uint64) {.importc.}
+proc JS_GetGCThreshold*(rt: JSRuntime): csize_t {.importc.}
+proc JS_SetGCThreshold*(rt: JSRuntime, gcThreshold: csize_t) {.importc.}
+proc JS_SetRuntimeOpaque*(rt: JSRuntime, opaque: pointer) {.importc.}
+proc JS_GetRuntimeOpaque*(rt: JSRuntime): pointer {.importc.}
+proc JS_SetRuntimeInfo*(rt: JSRuntime, info: cstring) {.importc.}
+proc JS_GetVersion*(): cstring {.importc.}
+proc JS_GetClassProto*(ctx: JSContext, classId: uint32): RawJSValue {.importc.}
+proc JS_SetClassProto*(ctx: JSContext, classId: uint32, obj: RawJSValue) {.importc.}
+proc JS_GetClassID*(v: RawJSValue): uint32 {.importc.}
 
 # Eval, Call, Objects, Exceptions
 proc JS_Eval*(ctx: JSContext, input: cstring, inputLen: csize_t, filename: cstring, evalFlags: cint): RawJSValue {.importc.}
@@ -130,6 +178,17 @@ proc nqjs_is_error*(v: RawJSValue): cint {.importc, cdecl.}
 proc nqjs_is_function*(ctx: JSContext, v: RawJSValue): cint {.importc, cdecl.}
 proc nqjs_is_array*(v: RawJSValue): cint {.importc, cdecl.}
 proc nqjs_is_promise*(v: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_is_array_buffer*(v: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_typed_array_type*(v: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_is_typed_array*(v: RawJSValue): cint {.importc, cdecl.}
+
+proc nqjs_new_bigint64*(ctx: JSContext, v: int64): RawJSValue {.importc, cdecl.}
+proc nqjs_to_bigint64*(ctx: JSContext, pres: ptr int64, v: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_to_int64_ext*(ctx: JSContext, pres: ptr int64, v: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_new_symbol*(ctx: JSContext, description: cstring, isGlobal: cint): RawJSValue {.importc, cdecl.}
+proc nqjs_strict_equal*(ctx: JSContext, a, b: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_same_value*(ctx: JSContext, a, b: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_new_date*(ctx: JSContext, epochMs: float64): RawJSValue {.importc, cdecl.}
 
 proc nqjs_to_bool*(ctx: JSContext, v: RawJSValue): cint {.importc, cdecl.}
 proc nqjs_to_float64*(ctx: JSContext, pres: ptr float64, v: RawJSValue): cint {.importc, cdecl.}
@@ -149,18 +208,50 @@ proc nqjs_set_prop_uint32*(ctx: JSContext, thisObj: RawJSValue, idx: uint32, val
 proc nqjs_get_prop_uint32*(ctx: JSContext, thisObj: RawJSValue, idx: uint32): RawJSValue {.importc, cdecl.}
 proc nqjs_has_prop_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring): cint {.importc, cdecl.}
 proc nqjs_del_prop_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring): cint {.importc, cdecl.}
+proc nqjs_define_getset_str*(ctx: JSContext, thisObj: RawJSValue, prop: cstring,
+                             getter, setter: RawJSValue, flags: cint): cint {.importc, cdecl.}
+proc nqjs_new_object_proto*(ctx: JSContext, proto: RawJSValue): RawJSValue {.importc, cdecl.}
+proc nqjs_new_object_class*(ctx: JSContext, classId: uint32): RawJSValue {.importc, cdecl.}
+proc nqjs_get_prototype*(ctx: JSContext, obj: RawJSValue): RawJSValue {.importc, cdecl.}
+proc nqjs_set_prototype*(ctx: JSContext, obj, proto: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_freeze_object*(ctx: JSContext, obj: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_is_instance_of*(ctx: JSContext, val, obj: RawJSValue): cint {.importc, cdecl.}
+proc nqjs_set_constructor_bit*(ctx: JSContext, fn: RawJSValue, val: cint): cint {.importc, cdecl.}
+proc nqjs_own_keys*(ctx: JSContext, obj: RawJSValue, enumOnly, includeSymbols: cint): RawJSValue {.importc, cdecl.}
 
 proc nqjs_parse_json*(ctx: JSContext, buf: cstring, bufLen: csize_t, filename: cstring): RawJSValue {.importc, cdecl.}
 proc nqjs_json_stringify*(ctx: JSContext, obj: RawJSValue): RawJSValue {.importc, cdecl.}
+proc nqjs_json_stringify_ex*(ctx: JSContext, obj, space: RawJSValue): RawJSValue {.importc, cdecl.}
 
 proc nqjs_new_promise_capability*(ctx: JSContext, resolvingFuncs: ptr RawJSValue): RawJSValue {.importc, cdecl.}
 proc nqjs_promise_state*(ctx: JSContext, p: RawJSValue): cint {.importc, cdecl.}
 proc nqjs_promise_result*(ctx: JSContext, p: RawJSValue): RawJSValue {.importc, cdecl.}
+proc nqjs_new_settled_promise*(ctx: JSContext, isReject: cint, value: RawJSValue): RawJSValue {.importc, cdecl.}
+proc nqjs_promise_mark_as_handled*(ctx: JSContext, promise: RawJSValue) {.importc, cdecl.}
 
 proc nqjs_new_array_buffer_copy*(ctx: JSContext, buf: ptr uint8, len: csize_t): RawJSValue {.importc, cdecl.}
 proc nqjs_get_array_buffer*(ctx: JSContext, psize: ptr csize_t, obj: RawJSValue): ptr uint8 {.importc, cdecl.}
 proc nqjs_get_uint8_array*(ctx: JSContext, psize: ptr csize_t, obj: RawJSValue): ptr uint8 {.importc, cdecl.}
 proc nqjs_new_uint8_array_copy*(ctx: JSContext, buf: ptr uint8, len: csize_t): RawJSValue {.importc, cdecl.}
+proc nqjs_get_typed_array_bytes*(ctx: JSContext, obj: RawJSValue, plen: ptr csize_t): ptr uint8 {.importc, cdecl.}
+
+proc nqjs_eval_flags*(ctx: JSContext, src: cstring, len: csize_t, filename: cstring, flags: cint): RawJSValue {.importc, cdecl.}
+proc nqjs_write_object*(ctx: JSContext, plen: ptr csize_t, obj: RawJSValue, flags: cint): ptr uint8 {.importc, cdecl.}
+proc nqjs_free_bytes*(ctx: JSContext, p: ptr uint8) {.importc, cdecl.}
+proc nqjs_read_object*(ctx: JSContext, buf: ptr uint8, len: csize_t, flags: cint): RawJSValue {.importc, cdecl.}
+proc nqjs_resolve_module*(ctx: JSContext, obj: RawJSValue): cint {.importc, cdecl.}
+
+proc nqjs_new_class*(rt: JSRuntime, name: cstring, pclassId: ptr uint32): cint {.importc, cdecl.}
+proc nqjs_set_class_proto*(ctx: JSContext, classId: uint32, proto: RawJSValue) {.importc, cdecl.}
+proc nqjs_get_class_proto*(ctx: JSContext, classId: uint32): RawJSValue {.importc, cdecl.}
+proc nqjs_set_opaque*(obj: RawJSValue, opaque: pointer): cint {.importc, cdecl.}
+proc nqjs_get_opaque*(obj: RawJSValue, classId: uint32): pointer {.importc, cdecl.}
+proc nqjs_get_class_id*(obj: RawJSValue): uint32 {.importc, cdecl.}
+proc nqjs_new_host_constructor*(ctx: JSContext, name: cstring, length: cint,
+                                cbId: cint, proto: RawJSValue): RawJSValue {.importc, cdecl.}
+type
+  NimoClassFinalizerDispatch* = proc(runtimeOpaque: pointer, classId: uint32, opaque: pointer) {.cdecl.}
+proc nqjs_set_class_finalizer_dispatch*(fn: NimoClassFinalizerDispatch) {.importc, cdecl.}
 
 proc nqjs_throw_type_error*(ctx: JSContext, msg: cstring): RawJSValue {.importc, cdecl.}
 proc nqjs_throw_range_error*(ctx: JSContext, msg: cstring): RawJSValue {.importc, cdecl.}
@@ -189,8 +280,10 @@ proc nqjs_set_module_export*(ctx: JSContext, m: JSModuleDef, exportName: cstring
 proc nqjs_get_module_name_cstr*(ctx: JSContext, m: JSModuleDef): cstring {.importc, cdecl.}
 
 proc nqjs_memory_used*(rt: JSRuntime): int64 {.importc, cdecl.}
+proc nqjs_memory_usage*(rt: JSRuntime, dst: ptr int64) {.importc, cdecl.}
 proc nqjs_execute_pending_job*(rt: JSRuntime): cint {.importc, cdecl.}
 proc nqjs_set_module_loader*(rt: JSRuntime, norm, loader, opaque: pointer) {.importc, cdecl.}
+proc nqjs_version*(): cstring {.importc, cdecl.}
 
 # Nim convenience helpers
 proc toNimString*(ctx: JSContext, v: RawJSValue): string =
