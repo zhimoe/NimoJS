@@ -136,3 +136,17 @@ flowchart TB
 - Runtime 不再以 `JsValue` 持有模块命名空间和合成模块（改为 `RawJSValue` 并手动释放），避免 `Runtime ↔ JsValue` 环让 yrc 把二者放进同一批无序销毁。
 - 三种模式下 `JsValueObj.=destroy` 统一释放 `rt`，不存在按 mm 分支的生命周期策略；唯一需要区分 mm 的是跨线程所有权：ORC 的循环根记账是线程局部的，跨线程释放 cyclic ref 会崩，因此并发池只用 yrc（见并发模型）。
 - 选项对象：内联 `NodeOptions(env: toTable())` 经多层值对象传递时可能被 blit 进临时对象，临时对象销毁后留下别名；`installNode` 逐字段复制并深拷贝字符串与 env，避免 NodeContext 指向已释放的缓冲区。
+
+## 6. 0.3.0 绑定补全（已实现并测试）
+
+对照 rquickjs / quickjs-go / Python quickjs-ng / quickjs.rb / quickjs-rusty 等绑定（调研见 `docs/ecosystem.md`），0.3.0 补齐了以下能力：
+
+- **核心绑定补全**：BigInt / Symbol / Date、TypedArray 与 ArrayBuffer 字节互转、属性描述符 / 访问器 / 原型链 / `freeze` / 相等比较、对象与数组枚举、`callMethod`、JSON 缩进与 `marshal`/`unmarshal(maxDepth)`。
+- **Host class**：`defineHostClass` / `newHostObject` / `hostData` / `newHostConstructor`（opaque 原生指针、构造函数、方法、`instanceof`、finalizer；通过 runtime opaque 回调 Nim finalizer 表）。
+- **字节码**：`compileBytecode` / `evalBytecode` / `compileModuleBytecode` / `loadModuleBytecode`。
+- **多模块与文件加载**：`load` 支持同一 runtime 加载多个模块并按模块名保存 namespace，`Hook.module` 路由；新增 `nimojs/loader`（`compileFile` / `fileResolver` / `loadModuleFile` / `evalFile`），相对路径解析限制在 `rootDir` 内，拦截 `..` 与符号链接逃逸。
+- **运行时控制与诊断**：`evalWith(strict/async)`、`setMemoryLimit` / `setTimeoutMs` / `setMaxStackBytes`、`gcThreshold` / `setGCThreshold`、`memoryUsage`、`runGC`、`quickjsVersion`、`JsException.thrown`、`newSettledPromise` / `markPromiseHandled`。
+- **跨语言 FFI**：C ABI 扩展（扩展选项、限值设置、统计、TS/strict eval、字节码、模块导出/调用、全局访问、JSON host callback、结构化错误名）；Python 绑定补齐 `Context` 别名、`get`/`add_callable`、字节码、模块调用、限值、统计、`Function` 线程安全包装。
+- **测试与文档**：新增 `tests/test_interop.nim`、`tests/test_loader.nim`、`tests/test_python_binding.py` 与扩展后的 `tests/check_leaks.nim`；新增示例（host_classes / bytecode / typed_arrays_bigint / async_promises / file_modules / errors_and_stats / python_quickjs_compat / embed_c）；新增 `docs/ecosystem.md`、`docs/embedding.md`、`examples/README.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`SECURITY.md`。
+
+验证入口：`nimble test`（yrc+orc）、`nimble test_refc`、`nimble test_leaks`、`nimble test_python`、`nimble test_examples`；CI 增加 Python 绑定测试、C 示例与示例冒烟。

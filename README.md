@@ -1,11 +1,19 @@
 # NimoJS
 
-**NimoJS** is a Nim JavaScript & TypeScript plugin runtime combining a **statically embedded QuickJS-NG engine** (full ES2023/ES2024 test262 conformance, single binary, zero external DLLs) with **MoeForge/moejs's sandbox & host architecture** and **Pi-compatible extension support** for `niya` and custom Nim agents.
+[![CI](https://github.com/zhimoe/NimoJS/actions/workflows/ci.yml/badge.svg)](https://github.com/zhimoe/NimoJS/actions/workflows/ci.yml)
 
-## Architecture
+**NimoJS** is a Nim JavaScript & TypeScript runtime combining a **statically embedded QuickJS-NG engine** (QuickJS-NG 0.18.0, full ES2023/ES2024 test262 conformance, single binary, zero external DLLs) with **MoeForge/moejs's sandbox & host architecture** and **Pi-compatible extension support** for `niya` and custom Nim agents — plus a stable C ABI and zero-dependency Python binding for other languages.
 
-- **Engine Core**: Vendored [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (MIT, C99) statically compiled via Nim `{.compile.}` — zero external runtime dependencies, native `JS_SetMemoryLimit`, native thread-safe `JS_SetInterruptHandler`, full ES2024+ standard library.
+## Features
+
+- **Engine Core**: Vendored [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (MIT, C99) statically compiled via Nim `{.compile.}` — zero external runtime dependencies, native `JS_SetMemoryLimit`, thread-safe `JS_SetInterruptHandler`, full ES2024+ standard library.
 - **TypeScript Type-Stripping (`compileTS` / `compileFunctionTS`)**: Pure-Nim line-preserving TS parser & span stripper so QuickJS-NG runs TypeScript directly with accurate line numbers in stack traces.
+- **Full Embedding API**:
+  - Values: BigInt, Symbol, Date, `Uint8Array`/`ArrayBuffer` bytes, property descriptors & accessors, prototypes, `freeze`, `===`/`Object.is`, JSON indentation, `marshal`/`unmarshal` (with `maxBytes`/`maxDepth`).
+  - **Host classes**: custom JS classes with opaque native data, constructors, methods, `instanceof` and finalizers.
+  - **Bytecode**: compile scripts and TS/JS modules once, evaluate across fresh runtimes.
+  - **Multi-module runtimes**: load multiple ES modules with per-module namespaces and hook routing; opt-in sandboxed file loader (`nimojs/loader`).
+  - **Resource controls**: memory limit, stack limit, wall-clock timeout, in-place limit setters, memory/GC introspection, GC threshold, thread-safe interrupts, `JsException.thrown`.
 - **Plugin Ecosystems Supported**:
   - **Pi-style Agent Extensions (`nimojs/plugin/plugin`)**: `export default function (pi) { pi.registerTool(...); pi.registerCommand(...); pi.on(...); }`. Each plugin runs in its own runtime under a `PluginManifest` (capabilities, limits, hook allowlist) under `refc`, `orc` and `yrc`.
   - **moejs-style Hook Plugins**: `compile` / `compileTS` / `link` / `hook` / `RuntimePool` / `unmarshal`
@@ -14,14 +22,14 @@
   - `nimojs/webapi/webapi`: `console`, `URL`, `URLSearchParams`, `Headers`, `Request`, `Response`, `fetch` (with `allowUrl` policy & `AbortSignal`), `ReadableStream`/`WritableStream`/`TransformStream`, `TextEncoder`/`TextDecoder`, `structuredClone`, `atob`/`btoa`, `performance`, `crypto`.
   - `nimojs/node/node`: Sandboxed `node:fs`, `node:fs/promises`, `node:buffer`, `node:path`, `node:process` confined strictly to `rootDir` (blocks `..` & symlink escapes with `EACCES`, read-only `EROFS` by default, `allowHook`).
 - **CodeMode (`nimojs/codemode`)**: Run untrusted, LLM-generated async JS/TS with a host-routed `tools` Proxy, captured console logs, per-run timeout/memory limits, and a structured `ExecResult` (value, logs, error kind/message/stack, metrics). Supports sync, callback-async and `Future` tools plus top-level `await`/`return`.
-- **Cross-Language FFI**: Compiles to `libnimojs.dylib`/`.so`/`.dll` ([include/nimojs.h](include/nimojs.h), [bindings/python/nimojs.py](bindings/python/nimojs.py)).
+- **Cross-Language FFI**: Compiles to `libnimojs.dylib`/`.so`/`.dll` ([include/nimojs.h](include/nimojs.h)) with a zero-dependency Python binding ([bindings/python/nimojs.py](bindings/python/nimojs.py)): host callables, bytecode, TS scripts/modules, multi-module calls, globals, limits, stats, structured errors and a thread-safe `Function` helper.
 
 ## Installation (Nimble)
 
 Add NimoJS to your `.nimble` file:
 
 ```nim
-requires "https://github.com/zhimoe/NimoJS >= 0.2.0"
+requires "https://github.com/zhimoe/NimoJS >= 0.3.0"
 ```
 
 Then install dependencies:
@@ -56,10 +64,52 @@ let decoded = rt.unmarshal(res, TaskOut)
 echo decoded.message # Hello, niya
 ```
 
+### Host classes
+
+```nim
+import nimojs
+
+let rt = newRuntime()
+let cls = rt.defineHostClass("Counter", proc(p: pointer) = deallocShared(p))
+cls.proto.defineMethod("value", 0, proc(r: Runtime, tv: JsValue, a: openArray[JsValue]): JsValue =
+  jsInt(r, cast[ptr int64](tv.hostData(cls))[]))
+
+let ctor = rt.newHostConstructor(cls, "Counter", 0,
+  proc(r: Runtime, args: openArray[JsValue]): pointer =
+    let p = cast[ptr int64](allocShared0(sizeof(int64)))
+    p[] = 41
+    cast[pointer](p))
+
+rt.setGlobal("Counter", ctor)
+echo rt.eval("const c = new Counter(); c.value() + 1").intVal # 42
+```
+
+### Bytecode
+
+```nim
+let compiler = newRuntime()
+let bc = compiler.compileBytecode("const x = 6 * 7; x;", "answer.js")
+compiler.close()
+
+let rt = newRuntime()
+echo rt.evalBytecode(bc).intVal # 42
+```
+
+### Typed arrays & BigInt
+
+```nim
+let rt = newRuntime()
+let bytes = rt.jsBytes([72'u8, 105'u8])
+rt.setGlobal("payload", bytes)
+echo bytes.bytesVal.len
+rt.setGlobal("big", rt.jsBigInt(9007199254740993'i64))
+echo rt.eval("big === 9007199254740993n").boolVal
+```
+
 ## CodeMode
 
 `nimojs/codemode` runs one piece of untrusted async JS/TS in a fresh sandbox and
-routs every tool call through the host:
+routes every tool call through the host:
 
 ```nim
 import std/json
@@ -96,7 +146,8 @@ Set `abortCheck` to let a host cancel a running script (returns
   into `enableDefaultHttp` (pair it with `allowUrl`). `installNode` confines all
   paths to `rootDir`, blocks `..` / symlink escapes (and Windows device names),
   is read-only unless `allowWrite: true`, and inherits no host environment
-  variables.
+  variables. The opt-in file loader (`nimojs/loader`) likewise confines module
+  resolution to a root directory.
 
 See [docs/api.md](docs/api.md) for every `Options`, `WebApiOptions` and
 `NodeOptions` field.
@@ -104,9 +155,11 @@ See [docs/api.md](docs/api.md) for every `Options`, `WebApiOptions` and
 ## Running Tests
 
 ```sh
-nimble test        # yrc + orc
-nimble test_refc   # Nim's default refc collector
-nimble test_leaks  # QuickJS ENABLE_DUMPS + JS_ABORT_ON_LEAKS
+nimble test           # yrc + orc
+nimble test_refc      # Nim's default refc collector
+nimble test_leaks     # QuickJS ENABLE_DUMPS + JS_ABORT_ON_LEAKS
+nimble test_python    # build_lib + Python binding tests
+nimble test_examples  # compile and run the Nim examples
 ```
 
 NimoJS supports `refc`, `orc` and `yrc`. The shared library task builds with
@@ -124,28 +177,62 @@ compile with MSVC, so yrc is covered by the MinGW job. CI runs both toolchains.
 
 ## Documentation & Examples
 
-- [Developer Guide](docs/guide.md) — architecture, modules, pools, sandboxing, WebAPIs, Node.js FS, and FFI
+- [Developer Guide](docs/guide.md) — architecture, modules, pools, host classes, bytecode, sandboxing, WebAPIs, Node.js FS, and FFI
 - [API Reference](docs/api.md) — complete public API summary
-- Examples:
-  - [examples/basic_eval.nim](examples/basic_eval.nim) — JS evaluation, host functions, JSON interop
-  - [examples/ts_plugin_pool.nim](examples/ts_plugin_pool.nim) — TypeScript `compileTS`, `Hook`, `RuntimePool`, `unmarshal`, timeout `interrupt`
-  - [examples/modules_and_node_fs.nim](examples/modules_and_node_fs.nim) — ES module linking + sandboxed `node:fs` / `node:buffer` / `node:path`
-  - [examples/webapi_and_eventloop.nim](examples/webapi_and_eventloop.nim) — `EventLoop`, `console`, `URL`, `fetch` policy
-  - [examples/pi_plugin_demo.nim](examples/pi_plugin_demo.nim) — Pi-style TypeScript extension (`registerTool`, sandboxed `node:fs` & `node:process`)
-  - [examples/codemode.nim](examples/codemode.nim) — CodeMode with sync, async and Future tools
-  - [examples/python_demo.py](examples/python_demo.py) — calling NimoJS from Python via `ctypes`
+- [Embedding Guide](docs/embedding.md) — C ABI rules, C/Python examples, Go/Rust snippets, Python migration
+- [Ecosystem Survey](docs/ecosystem.md) — QuickJS-NG bindings in Rust/Go/Python/Ruby/OCaml/etc., feature matrix and roadmap
+- [Examples index](examples/README.md) — all runnable examples with run commands
+
+Highlights:
+
+- [examples/basic_eval.nim](examples/basic_eval.nim) — JS evaluation, host functions, JSON interop
+- [examples/ts_plugin_pool.nim](examples/ts_plugin_pool.nim) — TypeScript `compileTS`, `Hook`, `RuntimePool`, `unmarshal`, timeout `interrupt`
+- [examples/modules_and_node_fs.nim](examples/modules_and_node_fs.nim) — ES module linking + sandboxed `node:fs` / `node:buffer` / `node:path`
+- [examples/webapi_and_eventloop.nim](examples/webapi_and_eventloop.nim) — `EventLoop`, `console`, `URL`, `fetch` policy
+- [examples/pi_plugin_demo.nim](examples/pi_plugin_demo.nim) — Pi-style TypeScript extension (`registerTool`, sandboxed `node:fs` & `node:process`)
+- [examples/codemode.nim](examples/codemode.nim) — CodeMode with sync, async and Future tools
+- [examples/host_classes.nim](examples/host_classes.nim) — native host classes, constructors, methods and finalizers
+- [examples/bytecode.nim](examples/bytecode.nim) — script/module bytecode compiled once and run in fresh runtimes
+- [examples/typed_arrays_bigint.nim](examples/typed_arrays_bigint.nim) — binary data, BigInt, Symbol, descriptors and prototypes
+- [examples/async_promises.nim](examples/async_promises.nim) — promises, host-settled promises, timers, rejection tracking
+- [examples/file_modules.nim](examples/file_modules.nim) — sandboxed file loader for JS/TS modules
+- [examples/errors_and_stats.nim](examples/errors_and_stats.nim) — structured errors, thrown values, limits and memory introspection
+- [examples/python_demo.py](examples/python_demo.py) — calling NimoJS from Python via `ctypes`
+- [examples/python_quickjs_compat.py](examples/python_quickjs_compat.py) — Python quickjs-ng-style workflow
+- [examples/embed_c.c](examples/embed_c.c) — embedding the shared library from C
 
 ## Using from Python / C (Shared Library FFI)
 
-NimoJS can be compiled to a native shared library (`libnimojs.dylib` / `libnimojs.so` / `nimojs.dll`) and called from Python, C, Rust, Go, etc.
+NimoJS compiles to a native shared library (`libnimojs.dylib` / `libnimojs.so` / `nimojs.dll`) and can be called from Python, C, Rust, Go, etc.
 
 ```sh
 nimble build_lib
 python3 examples/python_demo.py
+python3 examples/python_quickjs_compat.py
 ```
 
-See [include/nimojs.h](include/nimojs.h) and [bindings/python/nimojs.py](bindings/python/nimojs.py).
+```python
+from nimojs import Runtime
+
+with Runtime(memory_limit=8 * 1024 * 1024, timeout_ms=2000, webapi=True) as rt:
+    print(rt.eval("1 + 2 * 3"))
+    rt.add_callable("py_add", lambda a, b: a + b)
+    print(rt.eval("py_add(20, 22)"))
+    with rt.compile("mod.ts", "export const add = (a: number, b: number) => a + b;",
+                    typescript=True) as m:
+        rt.load(m)
+        print(rt.call("add", 10, 32))  # 42
+```
+
+See [include/nimojs.h](include/nimojs.h), [bindings/python/nimojs.py](bindings/python/nimojs.py) and [docs/embedding.md](docs/embedding.md).
+
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md),
+[CHANGELOG.md](CHANGELOG.md) and the [ecosystem survey](docs/ecosystem.md) for
+areas where help is appreciated (bindings, examples, docs, tests).
 
 ## License
 
-Apache License 2.0.
+Apache License 2.0. Vendored QuickJS-NG is MIT licensed
+([src/nimojs/qjs/quickjs-ng/LICENSE](src/nimojs/qjs/quickjs-ng/LICENSE)).

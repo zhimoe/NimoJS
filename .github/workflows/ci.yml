@@ -27,6 +27,17 @@ jobs:
         run: nimble test_leaks
       - name: Build FFI library
         run: nimble build_lib
+      - name: Python binding tests (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tests/test_python_binding.py
+      - name: C embedding example (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          cc -Iinclude examples/embed_c.c -L. -lnimojs -Wl,-rpath,"$PWD" -o embed_c
+          ./embed_c
+      - name: Examples smoke (Ubuntu)
+        if: runner.os == 'Linux'
+        run: nimble test_examples
       - name: Threaded FFI check (Unix)
         if: runner.os != 'Windows'
         run: python3 tests/check_ffi_threads.py
@@ -56,6 +67,7 @@ jobs:
             & $objdump -p nimojs.dll | Select-String 'DLL Name' | Write-Host
           }
           python tests/check_ffi_threads.py
+          python tests/test_python_binding.py
 
   windows-msvc:
     name: windows-latest (MSVC)
@@ -81,3 +93,5 @@ jobs:
         run: nimble build_lib
       - name: Threaded FFI check (MSVC)
         run: python tests/check_ffi_threads.py
+      - name: Python binding tests (MSVC)
+        run: python tests/test_python_binding.py

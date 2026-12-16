@@ -1,7 +1,7 @@
 import std/os
 
 # Package
-version       = "0.2.1"
+version       = "0.3.0"
 author        = "zhimoe"
 description   = "NimoJS: Nim JavaScript & TypeScript plugin runtime (QuickJS-NG static core + moejs/Pi sandbox architecture)"
 license       = "Apache-2.0"
@@ -40,3 +40,17 @@ task build_lib, "Build C ABI shared library (libnimojs.dylib / .so / .dll) for P
     exec "nim c" & ccArg & " --app:lib --mm:orc --threads:on -d:useMalloc -d:release -o:nimojs.dll src/nimojs/ffi/capi.nim"
   else:
     exec "nim c" & ccArg & " --app:lib --mm:orc --threads:on -d:useMalloc -d:release -o:libnimojs.so src/nimojs/ffi/capi.nim"
+
+task test_python, "Build the shared library and run the Python binding tests":
+  exec "nimble build_lib"
+  exec "python3 tests/test_python_binding.py"
+
+task test_examples, "Compile and run the Nim examples":
+  for example in [
+    "basic_eval", "ts_plugin_pool", "modules_and_node_fs",
+    "webapi_and_eventloop", "pi_plugin_demo", "codemode",
+    "host_classes", "bytecode", "typed_arrays_bigint", "async_promises",
+    "file_modules", "errors_and_stats"
+  ]:
+    exec "nim c" & ccArg & " -r -o:" & (getTempDir() / ("nimojs_example_" & example)) &
+         " examples/" & example & ".nim"

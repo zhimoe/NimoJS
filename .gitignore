@@ -14,3 +14,6 @@ nimcache/
 __pycache__/
 *.pyc
 tests/test_limits
+
+tests/test_interop
+tests/test_loader
