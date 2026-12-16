@@ -8,3 +8,5 @@ import ./test_limits
 import ./test_pool_threads
 import ./test_codemode
 import ./test_plugin_governance
+import ./test_interop
+import ./test_loader
